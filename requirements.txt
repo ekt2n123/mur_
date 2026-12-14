@@ -1,3 +1,4 @@
 flask>=3.0
 gunicorn>=22
 pywebpush>=2.0
+requests>=2.31

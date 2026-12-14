@@ -30,6 +30,8 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
+import storage
+
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 UPLOAD_DIR = Path(os.environ.get("MUR_UPLOAD_DIR", BASE_DIR / "uploads"))
@@ -41,7 +43,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {
     "png", "jpg", "jpeg", "gif", "webp",
-    "mp3", "wav", "ogg", "webm", "m4a",
+    "mp3", "wav", "ogg", "webm", "m4a", "mp4",
     "pdf", "txt", "md", "zip", "json", "csv", "doc", "docx",
 }
 
@@ -190,6 +192,12 @@ def init_db() -> None:
                     views INTEGER DEFAULT 1,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS blocks (
+                    chat_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, user_id)
                 );
 
                 CREATE TABLE IF NOT EXISTS reactions (
@@ -939,7 +947,7 @@ def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, tex
                 conn.close()
         if not subs:
             return
-        labels = {"image": "Фотография", "file": "Файл", "voice": "Голосовое сообщение", "sticker": "Стикер", "call": "📞 Входящий звонок"}
+        labels = {"image": "Фотография", "file": "Файл", "voice": "Голосовое сообщение", "sticker": "Стикер", "call": "📞 Входящий звонок", "circle": "Видеосообщение"}
         title = sender_name if chat["type"] == "direct" else f"{sender_name} · {chat['title']}"
         payload = json.dumps({"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}, ensure_ascii=False)
         for sub in subs:
@@ -1023,7 +1031,14 @@ def calls(user):
     peer = next((m for m in members if m != user["id"]), None)
     if not peer or peer in _bot_user_ids:
         return jsonify({"error": "Боту позвонить нельзя"}), 400
-    signal = {"type": kind, "chat_id": chat_id, "call_id": call_id, "sdp": str(data.get("sdp") or "")[:20000],
+    with _db_lock:
+        conn = get_db()
+        try:
+            if kind == "offer" and is_blocked(conn, chat_id):
+                return jsonify({"error": "Переписка заблокирована"}), 403
+        finally:
+            conn.close()
+    signal = {"video": bool(data.get("video")), "type": kind, "chat_id": chat_id, "call_id": call_id, "sdp": str(data.get("sdp") or "")[:20000],
               "from": serialize_user(user), "at": time.time()}
     targets = [peer]
     if kind == "offer":
@@ -1082,6 +1097,8 @@ def serve_static_asset(filename: str):
 
 @app.route("/uploads/<path:filename>")
 def serve_upload(filename: str):
+    if secure_filename(filename) == filename and not (UPLOAD_DIR / filename).is_file():
+        storage.fetch(f"files/{filename}", UPLOAD_DIR / filename)
     resp = send_from_directory(str(UPLOAD_DIR), filename)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Content-Security-Policy"] = "sandbox"
@@ -1090,7 +1107,7 @@ def serve_upload(filename: str):
 
 @app.route("/api/health")
 def health():
-    return jsonify({"status": "ok", "app": "Мур", "time": utc_now()})
+    return jsonify({"storage": "cloud" if storage.ENABLED else "local", "storage_error": storage.last_error, "status": "ok", "app": "Мур", "time": utc_now()})
 
 
 @app.route("/api/auth/register", methods=["POST"])
@@ -1218,6 +1235,8 @@ def me(user):
     bio = (data.get("bio") if "bio" in data else user["bio"])[:160]
     avatar_color = data.get("avatar_color") or user["avatar_color"]
     avatar_url = data.get("avatar_url") if "avatar_url" in data else user["avatar_url"]
+    if avatar_url and not str(avatar_url).startswith("/uploads/"):
+        return jsonify({"error": "Неверная ссылка на фото"}), 400
     new_username = normalize_username(data["username"]) if "username" in data else user["username"]
 
     if len(new_username) < 3:
@@ -1245,6 +1264,54 @@ def me(user):
             return jsonify({"user": serialize_user(updated)})
         finally:
             conn.close()
+
+
+def is_blocked(conn: sqlite3.Connection, chat_id: str) -> bool:
+    return bool(conn.execute("SELECT 1 FROM blocks WHERE chat_id = ?", (chat_id,)).fetchone())
+
+
+@app.route("/api/chats/<chat_id>/block", methods=["GET", "POST"])
+@require_auth
+def block_chat(user, chat_id: str):
+    with _db_lock:
+        conn = get_db()
+        try:
+            chat = conn.execute("SELECT type FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if not chat or chat["type"] != "direct" or user["id"] not in get_chat_member_ids(conn, chat_id):
+                return jsonify({"error": "Чат не найден"}), 404
+            mine = conn.execute("SELECT 1 FROM blocks WHERE chat_id = ? AND user_id = ?", (chat_id, user["id"])).fetchone()
+            if request.method == "POST":
+                if mine:
+                    conn.execute("DELETE FROM blocks WHERE chat_id = ? AND user_id = ?", (chat_id, user["id"]))
+                else:
+                    conn.execute("INSERT INTO blocks VALUES (?, ?)", (chat_id, user["id"]))
+                conn.commit()
+                mine = not mine
+            return jsonify({"blocked": bool(mine)})
+        finally:
+            conn.close()
+
+
+@app.route("/api/me/password", methods=["POST"])
+@require_auth
+def change_password(user):
+    data = request.get_json(silent=True) or {}
+    new = str(data.get("new") or "")
+    if len(new) < 4:
+        return jsonify({"error": "Пароль должен быть не короче 4 символов"}), 400
+    if not verify_password(str(data.get("old") or ""), user["password_hash"], user["salt"]):
+        return jsonify({"error": "Старый пароль неверный"}), 400
+    pw_hash, salt = hash_password(new)
+    token = request.headers.get("Authorization", "")[7:].strip()
+    with _db_lock:
+        conn = get_db()
+        try:
+            conn.execute("UPDATE users SET password_hash = ?, salt = ? WHERE id = ?", (pw_hash, salt, user["id"]))
+            conn.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user["id"], token))
+            conn.commit()
+        finally:
+            conn.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/users/invite/<username>")
@@ -1565,6 +1632,9 @@ def chat_messages(user, chat_id: str):
             if chat_row["type"] == "channel" and mem["role"] not in ("owner", "admin"):
                 return jsonify({"error": "В канале писать могут только администраторы"}), 403
 
+            if chat_row["type"] == "direct" and is_blocked(conn, chat_id):
+                return jsonify({"error": "Переписка заблокирована"}), 403
+
             data = request.get_json(silent=True) or {}
             msg_type = data.get("msg_type", "text")
             content = (data.get("content") or "").strip()
@@ -1577,7 +1647,7 @@ def chat_messages(user, chat_id: str):
             reply_to_id = data.get("reply_to_id") or None
             forwarded_from = (data.get("forwarded_from") or "")[:64]
 
-            if msg_type not in ("text", "image", "file", "voice", "sticker"):
+            if msg_type not in ("text", "image", "file", "voice", "sticker", "circle"):
                 return jsonify({"error": "Неверный тип сообщения"}), 400
             if media_url and not str(media_url).startswith("/uploads/"):
                 return jsonify({"error": "Неверная ссылка на файл"}), 400
@@ -1869,6 +1939,8 @@ def upload_file(user):
     dest = UPLOAD_DIR / stored_name
     f.save(str(dest))
     size = dest.stat().st_size
+    if not storage.put(f"files/{stored_name}", dest):
+        return jsonify({"error": "Не удалось сохранить файл, попробуйте ещё раз"}), 502
 
     is_image = ext in {"png", "jpg", "jpeg", "gif", "webp"}
     is_audio = ext in {"mp3", "wav", "ogg", "webm", "m4a"}
@@ -1959,7 +2031,9 @@ def sse_events(user):
     )
 
 
+storage.restore(DB_PATH)
 init_db()
+storage.start(DB_PATH)
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

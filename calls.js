@@ -5,13 +5,13 @@ let call = null; // { id, chatId, name, incoming, offer, pc, mic }
 let box = null;
 
 const send = (type, c, sdp) =>
-  apiFetch("/api/calls", { method: "POST", body: JSON.stringify({ type, chat_id: c.chatId, call_id: c.id, sdp }) });
+  apiFetch("/api/calls", { method: "POST", body: JSON.stringify({ type, chat_id: c.chatId, call_id: c.id, sdp, video: c.video }) });
 
 function show(status) {
   if (!box) {
     box = document.createElement("div");
     box.className = "call-screen";
-    box.innerHTML = `<div class="call-name"></div><div class="call-status"></div><audio autoplay playsinline></audio>
+    box.innerHTML = `<div class="call-name"></div><div class="call-status"></div><video class="remote" autoplay playsinline></video><video class="local" autoplay muted playsinline></video>
       <div class="call-buttons">
         <button data-c="mute">Микрофон</button>
         <button data-c="accept" class="green">Ответить</button>
@@ -27,6 +27,7 @@ function show(status) {
     box.querySelector('[data-c="end"]').onclick = hangup;
     document.body.append(box);
   }
+  box.classList.toggle("with-video", !!call.video);
   box.querySelector(".call-name").textContent = call.name;
   box.querySelector(".call-status").textContent = status;
   box.querySelector('[data-c="accept"]').hidden = !(call.incoming && !call.pc);
@@ -54,15 +55,16 @@ function hangup() {
 
 async function connect(c) {
   if (!navigator.mediaDevices || !window.RTCPeerConnection) throw new Error("Браузер не поддерживает звонки");
-  const mic = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => {
-    throw new Error("Нет доступа к микрофону");
+  const mic = await navigator.mediaDevices.getUserMedia({ audio: true, video: c.video ? { facingMode: "user" } : false }).catch(() => {
+    throw new Error(c.video ? "Нет доступа к камере или микрофону" : "Нет доступа к микрофону");
   });
   if (call !== c) return mic.getTracks().forEach((t) => t.stop());
   c.mic = mic;
+  if (c.video) box.querySelector(".local").srcObject = mic;
   c.pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
   mic.getTracks().forEach((t) => c.pc.addTrack(t, mic));
   c.pc.ontrack = (e) => {
-    const audio = box.querySelector("audio");
+    const audio = box.querySelector(".remote");
     audio.srcObject = e.streams[0];
     audio.play().catch(() => {});
   };
@@ -93,10 +95,10 @@ async function localSdp(pc, description) {
   return pc.localDescription.sdp;
 }
 
-export async function startCall(chat) {
+export async function startCall(chat, video = false) {
   if (call || !chat) return;
   if (chat.type !== "direct") throw new Error("Звонить можно только в личном чате");
-  const c = (call = { id: crypto.randomUUID(), chatId: chat.id, name: chat.title });
+  const c = (call = { id: crypto.randomUUID(), chatId: chat.id, name: chat.title, video });
   show("Вызов…");
   try {
     await connect(c);
@@ -130,8 +132,8 @@ export function onCallSignal(signal, myId) {
   if (signal.type === "offer") {
     if (mine || call?.id === signal.call_id) return;
     if (call) return void send("end", { chatId: signal.chat_id, id: signal.call_id }).catch(() => {});
-    call = { id: signal.call_id, chatId: signal.chat_id, name: signal.from.display_name, incoming: true, offer: signal.sdp };
-    show("Входящий звонок");
+    call = { id: signal.call_id, chatId: signal.chat_id, name: signal.from.display_name, incoming: true, offer: signal.sdp, video: signal.video };
+    show(signal.video ? "Входящий видеозвонок" : "Входящий звонок");
     navigator.vibrate?.([400, 200, 400]);
     call.timeout = setTimeout(() => close("Пропущенный звонок"), 45000);
   } else if (call?.id === signal.call_id) {

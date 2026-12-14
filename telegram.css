@@ -144,3 +144,18 @@ svg.tick { width:17px; height:12px; fill:none; stroke:currentColor; stroke-width
 .push-ask p { margin: 8px 0 16px; }
 .push-ask button { display: block; width: 100%; border: 0; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 15px; cursor: pointer; background: transparent; color: #3390ec; }
 .push-ask [data-yes] { background: #3390ec; color: #fff; }
+
+.install-bar { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 9500; display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 14px; background: #fff; color: #111; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.install-bar img { width: 40px; height: 40px; border-radius: 10px; }
+.install-bar div { flex: 1; display: flex; flex-direction: column; font-size: 13px; }
+.install-bar button { border: 0; border-radius: 9px; padding: 10px 14px; background: #3390ec; color: #fff; cursor: pointer; }
+.install-bar [data-no] { background: transparent; color: #888; padding: 8px; }
+.msg-circle, .circle-live { border-radius: 50%; object-fit: cover; aspect-ratio: 1; cursor: pointer; }
+.msg-circle { width: 220px; display: block; }
+.circle-live { width: min(80vw, 320px); transform: scaleX(-1); }
+.call-screen video.remote, .call-screen video.local { width: 1px; height: 1px; opacity: 0; position: absolute; }
+.call-screen.with-video video.remote { inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 1; }
+.call-screen.with-video video.local { right: 14px; top: 50px; width: 100px; height: 140px; object-fit: cover; border-radius: 12px; opacity: 1; z-index: 2; transform: scaleX(-1); }
+.call-screen.with-video .call-name, .call-screen.with-video .call-status, .call-screen.with-video .call-buttons { position: relative; z-index: 1; text-shadow: 0 1px 4px #000; }
+.call-screen.with-video { justify-content: flex-end; padding-bottom: 40px; }
+.msg-row { touch-action: pan-y; }

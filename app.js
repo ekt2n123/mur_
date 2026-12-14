@@ -1,6 +1,7 @@
 import { apiFetch, getToken, MurEventStream, setToken } from "./api.js";
 import { enablePush, syncPush, disablePush, askPush } from "./push.js";
 import { startCall, onCallSignal, checkPendingCall } from "./calls.js";
+import { initExtra, shrinkImage, profileSettings } from "./extra.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -429,6 +430,8 @@ function updateFolderBadges() {
       if (c.type === "channel") counts.channel += u;
     }
   });
+  if (counts.all) navigator.setAppBadge?.(counts.all)?.catch(() => {});
+  else navigator.clearAppBadge?.()?.catch(() => {});
   Object.entries(counts).forEach(([folder, cnt]) => {
     const el = document.querySelector(`[data-folder-badge="${folder}"]`);
     if (!el) return;
@@ -450,6 +453,7 @@ function getPreviewText(chat) {
   let body = "";
   if (m.msg_type === "sticker") body = "Стикер";
   else if (m.msg_type === "voice") body = `Голосовое (${formatDuration(m.duration)})`;
+  else if (m.msg_type === "circle") body = "Видеосообщение";
   else if (m.msg_type === "image") body = m.content ? `${esc(m.content)}` : "Фотография";
   else if (m.msg_type === "file") body = `${esc(m.media_name || "Файл")}`;
   else body = esc(m.content.replace(/[*`]/g, ""));
@@ -753,6 +757,8 @@ function renderMessages({ animateLastId = null } = {}) {
     } else if (m.msg_type === "image") {
       bodyHtml += `<img class="msg-image" src="${esc(m.media_url)}" alt="${esc(m.media_name)}" data-lightbox-src="${esc(m.media_url)}" />`;
       if (m.content) bodyHtml += `<div class="msg-text">${formatRichText(m.content)}</div>`;
+    } else if (m.msg_type === "circle") {
+      bodyHtml += `<video class="msg-circle" src="${esc(m.media_url)}#t=0.1" playsinline preload="metadata" onclick="this.paused ? this.play() : this.pause()"></video>`;
     } else if (m.msg_type === "file") {
       bodyHtml += `
         <a class="msg-file-card" href="${esc(m.media_url)}" download="${esc(m.media_name)}" style="color:inherit;text-decoration:none;">
@@ -1032,7 +1038,7 @@ async function handleFileUpload(file) {
   const chat = getActiveChat();
   if (!chat || !file) return;
   const form = new FormData();
-  form.append("file", file);
+  form.append("file", await shrinkImage(file));
   showToast("Загрузка файла...");
   const uploaded = await apiFetch("/api/upload", { method: "POST", body: form });
   soundEngine.playSend();
@@ -1555,6 +1561,7 @@ function openSettingsModal() {
 
   $("m-close").onclick = closeModal;
   $("m-cancel").onclick = closeModal;
+  profileSettings($("modal-card").querySelector(".modal-body"), state.me, (u) => { state.me = u; renderDrawerHeader(); }, showToast);
 
   document.querySelectorAll("[data-set-theme]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2012,6 +2019,12 @@ function wireEvents() {
   $("chat-info-toggle").onclick = () => toggleInfoPanel();
   $("info-close-btn").onclick = () => toggleInfoPanel(false);
   $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
+  $("chat-video-btn").onclick = () => startCall(getActiveChat(), true).catch((err) => showToast(err.message));
+  initExtra({
+    getChat: getActiveChat,
+    reply: (id) => { const msg = state.messages.find((m) => m.id === id); if (msg) setReplyTo(msg); },
+    toast: showToast,
+  });
 
   // Pinned bar
   $("pinned-bar").onclick = (e) => {
@@ -2100,8 +2113,9 @@ function wireEvents() {
   // File attach & drag-drop
   $("attach-btn").onclick = () => $("file-input").click();
   $("file-input").addEventListener("change", (e) => {
-    if (e.target.files[0]) handleFileUpload(e.target.files[0]);
+    const files = [...e.target.files];
     e.target.value = "";
+    (async () => { for (const f of files) await handleFileUpload(f); })().catch((err) => showToast(err.message));
   });
 
   $("chat-stage").addEventListener("dragover", (e) => e.preventDefault());
@@ -2177,3 +2191,6 @@ async function boot() {
 }
 
 boot();
+
+// показать причину, если действие не удалось
+addEventListener("unhandledrejection", (e) => { showToast(e.reason?.message || "Что-то пошло не так"); });
