@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -13,7 +14,11 @@ import uuid
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlparse
 
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pywebpush import WebPushException, webpush
 from flask import (
     Flask,
     Response,
@@ -35,7 +40,7 @@ MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # 16 MB
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {
-    "png", "jpg", "jpeg", "gif", "webp", "svg",
+    "png", "jpg", "jpeg", "gif", "webp",
     "mp3", "wav", "ogg", "webm", "m4a",
     "pdf", "txt", "md", "zip", "json", "csv", "doc", "docx",
 }
@@ -900,6 +905,124 @@ def schedule_bot_reply(chat_id: str, chat_type: str, trigger_user_id: str, text:
     threading.Thread(target=run, daemon=True).start()
 
 
+# ---------------- PUSH-УВЕДОМЛЕНИЯ ---------------- #
+PUSH_HOSTS = ("fcm.googleapis.com", ".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com")
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def vapid_keys(conn: sqlite3.Connection) -> tuple[str, str]:
+    """Пара ключей сервера: создаётся один раз и хранится в базе."""
+    conn.execute("CREATE TABLE IF NOT EXISTS vapid (private TEXT, public TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL)"
+    )
+    row = conn.execute("SELECT private, public FROM vapid").fetchone()
+    if row:
+        return row["private"], row["public"]
+    key = ec.generate_private_key(ec.SECP256R1())
+    private = _b64(key.private_numbers().private_value.to_bytes(32, "big"))
+    public = _b64(key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+    conn.execute("INSERT INTO vapid VALUES (?, ?)", (private, public))
+    conn.commit()
+    return private, public
+
+
+def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, text: str) -> None:
+    def run():
+        with _db_lock:
+            conn = get_db()
+            try:
+                private, _ = vapid_keys(conn)
+                chat = conn.execute("SELECT type, title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+                subs = conn.execute(
+                    """
+                    SELECT p.endpoint, p.data FROM push_subs p
+                    JOIN chat_members m ON m.user_id = p.user_id
+                    WHERE m.chat_id = ? AND p.user_id != ? AND m.is_muted = 0
+                    """,
+                    (chat_id, sender_id),
+                ).fetchall()
+            finally:
+                conn.close()
+        if not subs:
+            return
+        labels = {"image": "Фотография", "file": "Файл", "voice": "Голосовое сообщение", "sticker": "Стикер"}
+        title = sender_name if chat["type"] == "direct" else f"{sender_name} · {chat['title']}"
+        payload = json.dumps({"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}, ensure_ascii=False)
+        for sub in subs:
+            try:
+                webpush(
+                    json.loads(sub["data"]), payload, vapid_private_key=private,
+                    vapid_claims={"sub": "mailto:push@mur.app"}, ttl=86400, timeout=10,
+                )
+            except WebPushException as err:
+                if err.response is not None and err.response.status_code in (404, 410):
+                    with _db_lock:
+                        conn = get_db()
+                        try:
+                            conn.execute("DELETE FROM push_subs WHERE endpoint = ?", (sub["endpoint"],))
+                            conn.commit()
+                        finally:
+                            conn.close()
+            except Exception as err:  # уведомление не должно ломать отправку
+                print("push:", err)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.route("/api/push/key")
+@require_auth
+def push_key(user):
+    with _db_lock:
+        conn = get_db()
+        try:
+            return jsonify({"key": vapid_keys(conn)[1]})
+        finally:
+            conn.close()
+
+
+@app.route("/api/push/subscribe", methods=["POST", "DELETE"])
+@require_auth
+def push_subscribe(user):
+    data = request.get_json(silent=True) or {}
+    endpoint = str(data.get("endpoint") or "")
+    url = urlparse(endpoint)
+    host = url.hostname or ""
+    # сервер будет слать запросы на этот адрес, поэтому принимаем только службы браузеров
+    if url.scheme != "https" or not any(host == h or (h.startswith(".") and host.endswith(h)) for h in PUSH_HOSTS):
+        return jsonify({"error": "Неизвестная служба уведомлений"}), 400
+    with _db_lock:
+        conn = get_db()
+        try:
+            vapid_keys(conn)
+            if request.method == "DELETE":
+                conn.execute("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?", (endpoint, user["id"]))
+            else:
+                conn.execute("INSERT OR REPLACE INTO push_subs VALUES (?, ?, ?)", (endpoint, user["id"], json.dumps(data)))
+            conn.commit()
+            return jsonify({"ok": True})
+        finally:
+            conn.close()
+
+
+def _front_file(name: str, mimetype: str):
+    folder = STATIC_DIR if (STATIC_DIR / name).is_file() else BASE_DIR
+    return send_from_directory(str(folder), name, mimetype=mimetype)
+
+
+@app.route("/sw.js")
+def service_worker():
+    return _front_file("sw.js", "application/javascript")
+
+
+@app.route("/manifest.json")
+def manifest():
+    return _front_file("manifest.json", "application/manifest+json")
+
+
 # ---------------- ROUTES ---------------- #
 
 @app.route("/")
@@ -929,7 +1052,10 @@ def serve_static_asset(filename: str):
 
 @app.route("/uploads/<path:filename>")
 def serve_upload(filename: str):
-    return send_from_directory(str(UPLOAD_DIR), filename)
+    resp = send_from_directory(str(UPLOAD_DIR), filename)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "sandbox"
+    return resp
 
 
 @app.route("/api/health")
@@ -1416,6 +1542,15 @@ def chat_messages(user, chat_id: str):
             reply_to_id = data.get("reply_to_id") or None
             forwarded_from = (data.get("forwarded_from") or "")[:64]
 
+            if msg_type not in ("text", "image", "file", "voice", "sticker"):
+                return jsonify({"error": "Неверный тип сообщения"}), 400
+            if media_url and not str(media_url).startswith("/uploads/"):
+                return jsonify({"error": "Неверная ссылка на файл"}), 400
+            # 3. отвечать можно только на сообщение из этого же чата
+            if reply_to_id and not conn.execute(
+                "SELECT 1 FROM messages WHERE id = ? AND chat_id = ?", (reply_to_id, chat_id)
+            ).fetchone():
+                reply_to_id = None
             if msg_type == "text" and not content:
                 return jsonify({"error": "Пустое сообщение"}), 400
             if msg_type == "sticker" and not sticker_id:
@@ -1460,6 +1595,7 @@ def chat_messages(user, chat_id: str):
                 publish_to_users([uid], "new_message", serialize_message(conn, msg_row, uid))
 
             result_msg = serialize_message(conn, msg_row, user["id"])
+            send_push(chat_id, user["id"], user["display_name"], msg_type, content)
         finally:
             conn.close()
 

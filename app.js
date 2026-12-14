@@ -1,4 +1,5 @@
 import { apiFetch, getToken, MurEventStream, setToken } from "./api.js";
+import { enablePush, syncPush, disablePush } from "./push.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -258,6 +259,7 @@ async function enterApp() {
   renderDrawerHeader();
   await loadChats();
   connectStream();
+  syncPush().catch(console.error);
 
   if (state.inviteUsername && state.me && state.inviteUsername.toLowerCase() !== state.me.username) {
     const inv = state.inviteUsername;
@@ -1985,8 +1987,10 @@ function wireEvents() {
       else if (act === "new-channel") openNewChatModal("channel");
       else if (act === "new-direct") openNewChatModal("direct");
       else if (act === "settings") openSettingsModal();
+      else if (act === "notify") enablePush().then(showToast).catch((err) => showToast(err.message));
       else if (act === "toggle-theme") $("rail-theme-btn").click();
       else if (act === "logout") {
+        await disablePush().catch(() => {});
         await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
         if (state.stream) state.stream.disconnect();
         setToken("");
