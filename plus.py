@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -242,3 +243,40 @@ def setup(g: dict) -> None:
         threading.Thread(target=run, daemon=True).start()
 
     g["schedule_bot_reply"] = ai_reply
+
+    # ---------- не больше 8 неверных паролей за 10 минут ----------
+    def login_key():
+        data = request.get_json(silent=True) or {}
+        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+        return str(data.get("username", "")).strip().lower().lstrip("@"), ip
+
+    @app.before_request
+    def limit_login():
+        if request.path != "/api/auth/login" or request.method != "POST":
+            return None
+        key = login_key()
+        fails = [t for t in g["_fails"].get(key, []) if time.time() - t < 600]
+        g["_fails"][key] = fails
+        if len(fails) >= 8:
+            return jsonify({"error": "Слишком много попыток. Подождите 10 минут"}), 429
+        return None
+
+    @app.after_request
+    def count_fail(res):
+        if request.path == "/api/auth/login" and res.status_code == 401:
+            g["_fails"].setdefault(login_key(), []).append(time.time())
+        return res
+
+    # ---------- не даём бесплатному Render заснуть ----------
+    url = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+
+    def awake():
+        while True:
+            time.sleep(600)
+            try:
+                requests.get(f"{url}/api/health", timeout=20)
+            except Exception as err:
+                print("awake:", err)
+
+    if url:
+        threading.Thread(target=awake, daemon=True).start()

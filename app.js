@@ -4,6 +4,7 @@ import { startCall, onCallSignal, checkPendingCall } from "./calls.js";
 import { initExtra, shrinkImage, profileSettings } from "./extra.js";
 import { messageItems, messageAction, drawerAction } from "./more.js";
 import { initPlus, unlock, readersAction, savedVoice, celebrate } from "./plus.js";
+import { sendText, flush } from "./reliable.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -300,9 +301,32 @@ function connectStream() {
 }
 
 // ---------------- REALTIME SSE ---------------- #
+// после обрыва связи или возвращения в приложение догоняем пропущенное
+async function resync() {
+  if (!state.me) return;
+  await flush(state.me.id, showToast);
+  await loadChats();
+  const chatId = state.activeChatId;
+  if (!chatId) return;
+  const data = await apiFetch(`/api/chats/${chatId}/messages`);
+  if (state.activeChatId !== chatId) return;
+  const last = (list) => JSON.stringify(list.map((m) => [m.id, m.content, m.reactions]));
+  if (last(data.messages) === last(state.messages)) return;
+  state.messages = data.messages;
+  renderMessages();
+  scrollToBottom();
+}
+addEventListener("online", () => resync().catch(console.error));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !state.me) return;
+  connectStream(); // iPhone обрывает соединение в фоне
+});
+setInterval(() => state.me && flush(state.me.id, showToast), 15000);
+
 function handleRealtimeEvent(evt) {
   const { type, payload } = evt || {};
   if (!type) return;
+  if (type === "connected") return void resync().catch(console.error);
   if (type === "call") return onCallSignal(payload, state.me.id);
 
   if (type === "new_message") {
@@ -1010,10 +1034,8 @@ async function sendCurrentMessage() {
   updateComposerContext();
   soundEngine.playSend();
 
-  const res = await apiFetch(`/api/chats/${chat.id}/messages`, {
-    method: "POST",
-    body: JSON.stringify({ msg_type: "text", content: text, reply_to_id: replyId }),
-  });
+  const res = await sendText(state.me.id, chat.id, { msg_type: "text", content: text, reply_to_id: replyId }, showToast);
+  if (!res || state.activeChatId !== chat.id) return;
   if (!state.messages.some((m) => m.id === res.message.id)) {
     state.messages.push(res.message);
     renderMessages({ animateLastId: res.message.id });
@@ -2127,6 +2149,13 @@ function wireEvents() {
     const files = [...e.target.files];
     e.target.value = "";
     (async () => { for (const f of files) await handleFileUpload(f); })().catch((err) => showToast(err.message));
+  });
+
+  $("composer-input").addEventListener("paste", (e) => {
+    const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
+    if (!file) return;
+    e.preventDefault();
+    handleFileUpload(file).catch((err) => showToast(err.message));
   });
 
   $("chat-stage").addEventListener("dragover", (e) => e.preventDefault());

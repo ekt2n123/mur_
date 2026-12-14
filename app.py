@@ -64,6 +64,8 @@ _pubsub_lock = threading.Lock()
 _subscribers: dict[str, list[queue.Queue]] = {}
 _online_counts: dict[str, int] = {}
 _bot_user_ids: set[str] = set()
+_sent: dict[tuple, str] = {}  # client_id -> id сообщения
+_fails: dict[tuple, list[float]] = {}  # неудачные входы
 
 
 def utc_now() -> str:
@@ -1622,6 +1624,12 @@ def chat_messages(user, chat_id: str):
             if msg_type == "sticker" and not sticker_id:
                 return jsonify({"error": "Не указан стикер"}), 400
 
+            client_key = (user["id"], chat_id, str(data.get("client_id") or "")[:64])
+            if client_key[2] and client_key in _sent:
+                old = conn.execute("SELECT * FROM messages WHERE id = ?", (_sent[client_key],)).fetchone()
+                if old:
+                    return jsonify({"message": serialize_message(conn, old, user["id"])})
+
             now = utc_now()
             mid = f"msg-{uuid.uuid4().hex[:12]}"
             conn.execute(
@@ -1660,6 +1668,10 @@ def chat_messages(user, chat_id: str):
             for uid in all_ids:
                 publish_to_users([uid], "new_message", serialize_message(conn, msg_row, uid))
 
+            if client_key[2]:
+                _sent[client_key] = mid
+                if len(_sent) > 5000:
+                    _sent.pop(next(iter(_sent)))
             result_msg = serialize_message(conn, msg_row, user["id"])
             send_push(chat_id, user["id"], user["display_name"], msg_type, content)
         finally:
