@@ -182,3 +182,31 @@ html.big .chat-preview, html.big .drawer-item, html.big .context-item { font-siz
 html.big .drawer-item, html.big .context-item { padding-top: 14px; padding-bottom: 14px; }
 html.big .icon-btn { min-width: 42px; min-height: 42px; }
 html.big .icon-btn svg { width: 28px; height: 28px; }
+
+#my-folders { display: flex; gap: 6px; overflow-x: auto; padding: 0 10px; flex: none; }
+#my-folders button { border: 0; border-radius: 14px; padding: 6px 12px; margin: 4px 0; background: transparent; color: inherit; white-space: nowrap; cursor: pointer; }
+#my-folders button.on { background: #3390ec; color: #fff; }
+.folder-hidden { display: none !important; }
+.chat-item.locked .chat-preview { visibility: hidden; position: relative; }
+.chat-item.locked .chat-preview::after { content: "🔒 Под паролем"; visibility: visible; position: absolute; left: 0; top: 0; }
+.goal-bar { height: 10px; margin: 6px 0; border-radius: 5px; background: #e4e7ea; overflow: hidden; }
+.goal-bar i { display: block; height: 100%; background: linear-gradient(90deg, #3390ec, #2faf4f); animation: grow .9s cubic-bezier(.2,.9,.3,1); }
+.burst { position: fixed; bottom: -40px; z-index: 11000; font-size: 26px; pointer-events: none; }
+@keyframes grow { from { width: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(40px) scale(.85); } }
+@keyframes spring { 0% { opacity: 0; transform: translateY(24px) scale(.6); } 60% { opacity: 1; transform: translateY(-4px) scale(1.04); } 100% { transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateX(-18px); } }
+@keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(47,175,79,.7); } 100% { box-shadow: 0 0 0 22px rgba(47,175,79,0); } }
+@keyframes aura { 0%, 100% { text-shadow: 0 0 8px #3390ec; transform: scale(1); } 50% { text-shadow: 0 0 34px #8a63d2; transform: scale(1.07); } }
+.msg-row.anim-new { animation: spring .45s cubic-bezier(.2,.9,.3,1.2) both !important; transform-origin: bottom right; }
+.msg-row.incoming.anim-new { transform-origin: bottom left; }
+.more-card, .install-bar, .push-ask > div { animation: pop .38s cubic-bezier(.2,.9,.3,1.25) both; }
+.call-screen { animation: pop .35s ease both; }
+.call-name { animation: aura 2s ease-in-out infinite; }
+.call-buttons .green { animation: ring 1.1s ease-out infinite; }
+.more-btn.red { animation: ring 1.6s ease-out infinite; }
+.chat-item:active { transform: scale(.97); }
+.chat-item { transition: transform .15s; }
+#chat-list .chat-item { animation: rise .3s ease; }
+body.reduce-motion *, body.reduce-motion *::before { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .msg-row.anim-new, .more-card, .call-screen, .call-name, .call-buttons .green, .more-btn.red, #chat-list .chat-item { animation: none !important; } }

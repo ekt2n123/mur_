@@ -3,6 +3,7 @@ import { enablePush, syncPush, disablePush, askPush } from "./push.js";
 import { startCall, onCallSignal, checkPendingCall } from "./calls.js";
 import { initExtra, shrinkImage, profileSettings } from "./extra.js";
 import { messageItems, messageAction, drawerAction } from "./more.js";
+import { initPlus, unlock, readersAction, savedVoice, celebrate } from "./plus.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -305,6 +306,8 @@ function handleRealtimeEvent(evt) {
   if (type === "call") return onCallSignal(payload, state.me.id);
 
   if (type === "new_message") {
+    if (state.activeChatId === payload.chat_id) celebrate(payload);
+    if (payload.sender_id === state.me.id) savedVoice(payload, state.chats);
     const chat = state.chats.find((c) => c.id === payload.chat_id);
     if (chat) {
       chat.last_message = payload;
@@ -606,6 +609,7 @@ function renderChatList() {
 
 // ---------------- ACTIVE CHAT ---------------- #
 async function openChat(chatId) {
+  if (!(await unlock(chatId))) return;
   const prev = getActiveChat();
   if (prev && prev.id !== chatId) {
     const draft = $("composer-input").value.trim();
@@ -1269,6 +1273,7 @@ function openMessageContextMenu(x, y, msgId) {
     <button class="context-item" data-act="reply"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5M4 9h9a7 7 0 0 1 7 7v4"/></svg>Ответить</button>
     ${isMine && msg.msg_type === "text" ? `<button class="context-item" data-act="edit"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l5 5L8 21H3v-5z"/></svg>Редактировать</button>` : ""}
     ${messageItems(msg)}
+    ${isMine && chat.type === "group" ? `<button class="context-item" data-act="readers">Кто прочитал</button>` : ""}
     <button class="context-item" data-act="pin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M5 17h14l-3-5V4H8v8z"/></svg>${chat.pinned_message?.id === msg.id ? "Открепить" : "Закрепить"}</button>
     <button class="context-item" data-act="forward"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5M20 9h-9a7 7 0 0 0-7 7v4"/></svg>Переслать</button>
     ${msg.content ? `<button class="context-item" data-act="copy"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>Копировать текст</button>` : ""}
@@ -1289,6 +1294,7 @@ function openMessageContextMenu(x, y, msgId) {
       const act = b.dataset.act;
       closeContextMenu();
       if (act.startsWith("x-")) await messageAction(act, msg, showToast);
+      else if (act === "readers") await readersAction(msg, showToast);
       else if (act === "reply") setReplyTo(msg);
       else if (act === "edit") setEditing(msg);
       else if (act === "copy") {
@@ -2024,6 +2030,7 @@ function wireEvents() {
   $("info-close-btn").onclick = () => toggleInfoPanel(false);
   $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
   $("chat-video-btn").onclick = () => startCall(getActiveChat(), true).catch((err) => showToast(err.message));
+  initPlus({ getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
   initExtra({
     getChat: getActiveChat,
     reply: (id) => { const msg = state.messages.find((m) => m.id === id); if (msg) setReplyTo(msg); },

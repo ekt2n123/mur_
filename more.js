@@ -2,9 +2,9 @@
 import { apiFetch } from "./api.js";
 import { showInstall } from "./extra.js";
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-function sheet(title, html) {
+export function sheet(title, html) {
   document.querySelector(".more-sheet")?.remove();
   const box = document.createElement("div");
   box.className = "more-sheet";

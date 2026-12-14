@@ -31,6 +31,7 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 import family
+import plus
 import storage
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -938,7 +939,7 @@ def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, tex
                 chat = conn.execute("SELECT type, title FROM chats WHERE id = ?", (chat_id,)).fetchone()
                 subs = conn.execute(
                     """
-                    SELECT p.endpoint, p.data FROM push_subs p
+                    SELECT p.endpoint, p.data, p.user_id FROM push_subs p
                     JOIN chat_members m ON m.user_id = p.user_id
                     WHERE m.chat_id = ? AND p.user_id != ? AND m.is_muted = 0
                     """,
@@ -950,8 +951,12 @@ def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, tex
             return
         labels = {"image": "Фотография", "file": "Файл", "voice": "Голосовое сообщение", "sticker": "Стикер", "call": "📞 Входящий звонок", "circle": "Видеосообщение"}
         title = sender_name if chat["type"] == "direct" else f"{sender_name} · {chat['title']}"
-        payload = json.dumps({"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}, ensure_ascii=False)
+        message = {"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}
+        urgent = msg_type == "call" or text.startswith("🆘")
         for sub in subs:
+            if not urgent and is_quiet(sub["user_id"]):
+                continue
+            payload = json.dumps({**message, "reply": reply_token(sub["user_id"], chat_id)}, ensure_ascii=False)
             try:
                 webpush(
                     json.loads(sub["data"]), payload, vapid_private_key=private,
@@ -1574,9 +1579,11 @@ def chat_messages(user, chat_id: str):
                 else:
                     rows = conn.execute(
                         """
-                        SELECT * FROM messages
-                        WHERE chat_id = ? AND is_deleted = 0
-                        ORDER BY created_at ASC LIMIT 300
+                        SELECT * FROM (
+                            SELECT * FROM messages
+                            WHERE chat_id = ? AND is_deleted = 0
+                            ORDER BY created_at DESC LIMIT 300
+                        ) ORDER BY created_at ASC
                         """,
                         (chat_id,),
                     ).fetchall()
@@ -1989,6 +1996,7 @@ storage.restore(DB_PATH)
 init_db()
 storage.start(DB_PATH)
 family.setup(globals())
+plus.setup(globals())
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
