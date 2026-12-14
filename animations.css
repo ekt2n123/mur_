@@ -1,0 +1,36 @@
+:root {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes msg-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes pill-pop { 50% { transform: scale(1.3); } }
+@keyframes particle { to { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot)) scale(0.6); } }
+@keyframes highlight { 30% { background: var(--accent-soft); } }
+@keyframes dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-3px); opacity: 1; } }
+@keyframes ring { from { transform: scale(1); opacity: 0.6; } to { transform: scale(1.7); opacity: 0; } }
+@keyframes blink { 50% { opacity: 0.25; } }
+
+.auth-card { animation: rise-in 0.4s var(--ease-spring) both; }
+.msg-row.anim-new { animation: msg-in 0.28s var(--ease-pop) both; }
+.reaction-pill.anim-pop { animation: pill-pop 0.35s var(--ease-pop); }
+.msg-row.is-highlighted { animation: highlight 1.4s ease; border-radius: 12px; }
+.context-menu.open, .emoji-popover.open { animation: pop-in 0.16s var(--ease-pop); }
+.modal-backdrop.open .modal-card { animation: rise-in 0.24s var(--ease-spring); }
+.toast { animation: rise-in 0.22s var(--ease-spring); }
+.recording-dot { animation: blink 1s infinite; }
+
+.reaction-particle { position: fixed; z-index: 1300; pointer-events: none; transform: translate(-50%, -50%); animation: particle 0.65s ease-out forwards; }
+
+.typing-dots { display: inline-flex; gap: 3px; margin-right: 5px; vertical-align: middle; }
+.typing-dots span { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: dot 1.1s infinite; }
+.typing-dots span:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots span:nth-child(3) { animation-delay: 0.3s; }
+
+.call-avatar-ring { position: absolute; inset: 8px; border-radius: 50%; border: 2px solid var(--accent); animation: ring 1.8s ease-out infinite; }
+.call-avatar-ring.delay { animation-delay: 0.9s; }
+
+.reduce-motion *, .reduce-motion *::before { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }

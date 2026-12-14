@@ -1,0 +1,196 @@
+/* Минималистичные темы и цветовые токены мессенджера Мур */
+
+:root,
+[data-theme="dark"] {
+  --bg-app: #0b0d12;
+  --bg-rail: #0e1118;
+  --bg-sidebar: #11141c;
+  --bg-chat-header: rgba(17, 20, 28, 0.84);
+  --bg-composer: rgba(20, 24, 34, 0.88);
+  --bg-panel: #12161f;
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-active-chat: rgba(110, 142, 255, 0.14);
+  --bg-input: #191e2a;
+  --bg-elevated: #1c2230;
+  --bg-context: rgba(22, 26, 37, 0.96);
+
+  --bubble-in: #181d28;
+  --bubble-in-hover: #1e2432;
+  --bubble-out: linear-gradient(135deg, #4b6ee8 0%, #6358e0 100%);
+  --bubble-out-solid: #5566e4;
+  --bubble-out-text: #ffffff;
+
+  --accent: #6e8eff;
+  --accent-strong: #5575f0;
+  --accent-soft: rgba(110, 142, 255, 0.14);
+  --accent-text: #ffffff;
+  --unread-badge: #6e8eff;
+  --unread-muted: #40485c;
+  --online: #34d399;
+  --danger: #f87171;
+  --warning: #fbbf24;
+
+  --text-primary: #edf1f8;
+  --text-secondary: #8c96ab;
+  --text-muted: #5a647a;
+  --border: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.11);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.18);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --wallpaper-pattern: rgba(110, 142, 255, 0.045);
+  --wallpaper-bg: radial-gradient(circle at 50% 0%, #131826 0%, #0b0d12 75%);
+}
+
+[data-theme="light"] {
+  --bg-app: #f7f8fc;
+  --bg-rail: #f1f3f9;
+  --bg-sidebar: #ffffff;
+  --bg-chat-header: rgba(255, 255, 255, 0.86);
+  --bg-composer: rgba(255, 255, 255, 0.92);
+  --bg-panel: #ffffff;
+  --bg-hover: rgba(15, 23, 42, 0.04);
+  --bg-active-chat: rgba(76, 112, 232, 0.1);
+  --bg-input: #f2f4fa;
+  --bg-elevated: #ffffff;
+  --bg-context: rgba(255, 255, 255, 0.98);
+
+  --bubble-in: #ffffff;
+  --bubble-in-hover: #f9faff;
+  --bubble-out: linear-gradient(135deg, #4b6ee8 0%, #6558e0 100%);
+  --bubble-out-solid: #5566e4;
+  --bubble-out-text: #ffffff;
+
+  --accent: #4c6ef5;
+  --accent-strong: #3b5bdb;
+  --accent-soft: rgba(76, 110, 245, 0.1);
+  --accent-text: #ffffff;
+  --unread-badge: #4c6ef5;
+  --unread-muted: #b4bece;
+  --online: #10b981;
+  --danger: #ef4444;
+  --warning: #f59e0b;
+
+  --text-primary: #141824;
+  --text-secondary: #647087;
+  --text-muted: #98a2b3;
+  --border: rgba(15, 23, 42, 0.065);
+  --border-strong: rgba(15, 23, 42, 0.12);
+  --shadow-sm: 0 1px 6px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 16px 38px rgba(15, 23, 42, 0.12);
+  --wallpaper-pattern: rgba(76, 110, 245, 0.045);
+  --wallpaper-bg: linear-gradient(180deg, #f3f5fb 0%, #eef1f8 100%);
+}
+
+[data-theme="midnight"] {
+  --bg-app: #06070a;
+  --bg-rail: #090b10;
+  --bg-sidebar: #0c0e15;
+  --bg-chat-header: rgba(12, 14, 21, 0.88);
+  --bg-composer: rgba(14, 17, 25, 0.9);
+  --bg-panel: #0e111a;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --bg-active-chat: rgba(155, 125, 255, 0.14);
+  --bg-input: #141824;
+  --bg-elevated: #171c2a;
+  --bg-context: rgba(18, 22, 34, 0.98);
+
+  --bubble-in: #141824;
+  --bubble-in-hover: #191f2e;
+  --bubble-out: linear-gradient(135deg, #6346ea 0%, #925ce5 100%);
+  --bubble-out-solid: #754ee8;
+  --bubble-out-text: #ffffff;
+
+  --accent: #9b7dff;
+  --accent-strong: #815df5;
+  --accent-soft: rgba(155, 125, 255, 0.14);
+  --accent-text: #ffffff;
+  --unread-badge: #9b7dff;
+  --unread-muted: #464e66;
+  --online: #34d399;
+  --danger: #f87171;
+  --warning: #fbbf24;
+
+  --text-primary: #f1f4fb;
+  --text-secondary: #8690a8;
+  --text-muted: #525b73;
+  --border: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.11);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.6);
+  --wallpaper-pattern: rgba(155, 125, 255, 0.05);
+  --wallpaper-bg: radial-gradient(circle at 70% 10%, #130f26 0%, #06070a 65%);
+}
+
+[data-theme="peach"] {
+  --bg-app: #fcf8f6;
+  --bg-rail: #f7efeb;
+  --bg-sidebar: #ffffff;
+  --bg-chat-header: rgba(255, 255, 255, 0.88);
+  --bg-composer: rgba(255, 255, 255, 0.92);
+  --bg-panel: #ffffff;
+  --bg-hover: rgba(150, 70, 50, 0.045);
+  --bg-active-chat: rgba(224, 107, 85, 0.11);
+  --bg-input: #f6eeea;
+  --bg-elevated: #ffffff;
+  --bg-context: rgba(255, 255, 255, 0.98);
+
+  --bubble-in: #ffffff;
+  --bubble-in-hover: #fff7f4;
+  --bubble-out: linear-gradient(135deg, #e87254 0%, #d85878 100%);
+  --bubble-out-solid: #e16565;
+  --bubble-out-text: #ffffff;
+
+  --accent: #e06b55;
+  --accent-strong: #c95640;
+  --accent-soft: rgba(224, 107, 85, 0.12);
+  --accent-text: #ffffff;
+  --unread-badge: #e06b55;
+  --unread-muted: #c8b2a8;
+  --online: #10b981;
+  --danger: #ef4444;
+  --warning: #f59e0b;
+
+  --text-primary: #271b18;
+  --text-secondary: #7a645d;
+  --text-muted: #ad9790;
+  --border: rgba(120, 60, 40, 0.07);
+  --border-strong: rgba(120, 60, 40, 0.13);
+  --shadow-sm: 0 1px 6px rgba(120, 60, 40, 0.05);
+  --shadow-lg: 0 16px 38px rgba(100, 45, 30, 0.12);
+  --wallpaper-pattern: rgba(224, 107, 85, 0.05);
+  --wallpaper-bg: linear-gradient(180deg, #fbf3ef 0%, #f8ece6 100%);
+}
+
+/* Обои чата */
+.chat-stage[data-wallpaper="minimal"] {
+  background: var(--wallpaper-bg);
+}
+
+.chat-stage[data-wallpaper="paws"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.6;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cg fill='%237896ff' fill-opacity='0.06'%3E%3Cellipse cx='28' cy='34' rx='6' ry='8' transform='rotate(-14 28 34)'/%3E%3Ccircle cx='18' cy='21' r='3.5'/%3E%3Ccircle cx='27' cy='17' r='3.5'/%3E%3Ccircle cx='36' cy='20' r='3.5'/%3E%3Ccircle cx='40' cy='28' r='3'/%3E%3Cellipse cx='72' cy='74' rx='5.5' ry='7.5' transform='rotate(16 72 74)'/%3E%3Ccircle cx='62' cy='62' r='3'/%3E%3Ccircle cx='70' cy='58' r='3.5'/%3E%3Ccircle cx='79' cy='60' r='3.5'/%3E%3Ccircle cx='83' cy='68' r='3'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.chat-stage[data-wallpaper="stars"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 20px 30px, var(--wallpaper-pattern), transparent),
+    radial-gradient(2px 2px at 70px 80px, var(--wallpaper-pattern), transparent),
+    radial-gradient(1.5px 1.5px at 130px 45px, var(--wallpaper-pattern), transparent),
+    radial-gradient(2.5px 2.5px at 170px 120px, var(--wallpaper-pattern), transparent);
+  background-size: 200px 160px;
+}
+
+.chat-stage[data-wallpaper="aurora"] {
+  background:
+    radial-gradient(ellipse at 15% 20%, rgba(110, 142, 255, 0.16), transparent 55%),
+    radial-gradient(ellipse at 85% 75%, rgba(168, 100, 255, 0.13), transparent 55%),
+    var(--wallpaper-bg);
+}
