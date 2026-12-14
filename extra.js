@@ -5,27 +5,32 @@ const $ = (id) => document.getElementById(id);
 const el = (html) => Object.assign(document.createElement("div"), { innerHTML: html }).firstElementChild;
 
 /* ---- окно установки для Android ---- */
-function installBanner() {
-  const standalone = matchMedia("(display-mode: standalone)").matches;
-  if (!/Android/i.test(navigator.userAgent) || standalone) return;
+let installPrompt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+
+/** Плашка «Скачать»: сама при открытии на Android и по пункту меню */
+export function showInstall() {
+  if (document.querySelector(".install-bar")) return;
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
-  let prompt = null;
   const box = el(`<div class="install-bar"><img src="/static/icon-192.png" alt="">
     <div><b>Мур для Android</b><span>Установите как приложение</span></div>
     <button data-yes>Скачать</button><button data-no aria-label="Закрыть">✕</button></div>`);
-  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); prompt = e; });
   addEventListener("appinstalled", () => box.remove());
   box.querySelector("[data-no]").onclick = () => box.remove();
   box.querySelector("[data-yes]").onclick = async () => {
-    if (!prompt) {
+    if (!installPrompt) {
       box.querySelector("span").textContent = "Меню ⋮ в Chrome → «Установить приложение»";
       return;
     }
-    prompt.prompt();
-    if ((await prompt.userChoice).outcome === "accepted") box.remove();
-    prompt = null;
+    installPrompt.prompt();
+    if ((await installPrompt.userChoice).outcome === "accepted") box.remove();
+    installPrompt = null;
   };
   document.body.append(box);
+}
+
+function installBanner() {
+  if (/Android/i.test(navigator.userAgent) && !matchMedia("(display-mode: standalone)").matches) showInstall();
 }
 
 /* ---- свайпы: влево по сообщению — ответить, от левого края вправо — назад ---- */

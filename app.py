@@ -30,6 +30,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
+import family
 import storage
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -1004,53 +1005,6 @@ def push_subscribe(user):
             return jsonify({"ok": True})
         finally:
             conn.close()
-
-
-_calls: dict[str, dict] = {}  # кому звонят -> предложение звонка (живёт 45 секунд)
-
-
-@app.route("/api/calls", methods=["GET", "POST"])
-@require_auth
-def calls(user):
-    if request.method == "GET":
-        call = _calls.get(user["id"])
-        return jsonify({"call": call if call and time.time() - call["at"] < 45 else None})
-    data = request.get_json(silent=True) or {}
-    kind, chat_id, call_id = data.get("type"), str(data.get("chat_id")), str(data.get("call_id"))[:64]
-    if kind not in ("offer", "answer", "end"):
-        return jsonify({"error": "Неизвестный сигнал"}), 400
-    with _db_lock:
-        conn = get_db()
-        try:
-            chat = conn.execute("SELECT type FROM chats WHERE id = ?", (chat_id,)).fetchone()
-            members = get_chat_member_ids(conn, chat_id)
-        finally:
-            conn.close()
-    if not chat or chat["type"] != "direct" or user["id"] not in members:
-        return jsonify({"error": "Звонить можно только в личном чате"}), 403
-    peer = next((m for m in members if m != user["id"]), None)
-    if not peer or peer in _bot_user_ids:
-        return jsonify({"error": "Боту позвонить нельзя"}), 400
-    with _db_lock:
-        conn = get_db()
-        try:
-            if kind == "offer" and is_blocked(conn, chat_id):
-                return jsonify({"error": "Переписка заблокирована"}), 403
-        finally:
-            conn.close()
-    signal = {"video": bool(data.get("video")), "type": kind, "chat_id": chat_id, "call_id": call_id, "sdp": str(data.get("sdp") or "")[:20000],
-              "from": serialize_user(user), "at": time.time()}
-    targets = [peer]
-    if kind == "offer":
-        _calls[peer] = signal
-        send_push(chat_id, user["id"], user["display_name"], "call", "")
-    else:
-        for uid in (peer, user["id"]):
-            if _calls.get(uid, {}).get("call_id") == call_id:
-                del _calls[uid]
-        targets.append(user["id"])  # чтобы другие мои устройства перестали звонить
-    publish_to_users(targets, "call", signal)
-    return jsonify({"ok": True})
 
 
 def _front_file(name: str, mimetype: str):
@@ -2034,6 +1988,7 @@ def sse_events(user):
 storage.restore(DB_PATH)
 init_db()
 storage.start(DB_PATH)
+family.setup(globals())
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

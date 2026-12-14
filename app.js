@@ -2,6 +2,7 @@ import { apiFetch, getToken, MurEventStream, setToken } from "./api.js";
 import { enablePush, syncPush, disablePush, askPush } from "./push.js";
 import { startCall, onCallSignal, checkPendingCall } from "./calls.js";
 import { initExtra, shrinkImage, profileSettings } from "./extra.js";
+import { messageItems, messageAction, drawerAction } from "./more.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -1267,6 +1268,7 @@ function openMessageContextMenu(x, y, msgId) {
     </div>
     <button class="context-item" data-act="reply"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5M4 9h9a7 7 0 0 1 7 7v4"/></svg>Ответить</button>
     ${isMine && msg.msg_type === "text" ? `<button class="context-item" data-act="edit"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l5 5L8 21H3v-5z"/></svg>Редактировать</button>` : ""}
+    ${messageItems(msg)}
     <button class="context-item" data-act="pin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M5 17h14l-3-5V4H8v8z"/></svg>${chat.pinned_message?.id === msg.id ? "Открепить" : "Закрепить"}</button>
     <button class="context-item" data-act="forward"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5M20 9h-9a7 7 0 0 0-7 7v4"/></svg>Переслать</button>
     ${msg.content ? `<button class="context-item" data-act="copy"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>Копировать текст</button>` : ""}
@@ -1286,7 +1288,8 @@ function openMessageContextMenu(x, y, msgId) {
     b.addEventListener("click", async () => {
       const act = b.dataset.act;
       closeContextMenu();
-      if (act === "reply") setReplyTo(msg);
+      if (act.startsWith("x-")) await messageAction(act, msg, showToast);
+      else if (act === "reply") setReplyTo(msg);
       else if (act === "edit") setEditing(msg);
       else if (act === "copy") {
         await navigator.clipboard?.writeText(msg.content);
@@ -1946,6 +1949,7 @@ function wireEvents() {
     btn.addEventListener("click", async () => {
       const act = btn.dataset.drawerAction;
       closeDrawer();
+      if (drawerAction(act, state.chats, showToast)) return;
       if (act === "invite") openInviteModal();
       else if (act === "saved") {
         const saved = state.chats.find((c) => c.type === "saved");
