@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -13,7 +14,11 @@ import uuid
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlparse
 
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pywebpush import WebPushException, webpush
 from flask import (
     Flask,
     Response,
@@ -35,7 +40,7 @@ MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # 16 MB
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {
-    "png", "jpg", "jpeg", "gif", "webp", "svg",
+    "png", "jpg", "jpeg", "gif", "webp",
     "mp3", "wav", "ogg", "webm", "m4a",
     "pdf", "txt", "md", "zip", "json", "csv", "doc", "docx",
 }
@@ -393,16 +398,6 @@ def provision_starter_chats(conn: sqlite3.Connection, user_id: str, display_name
                 now,
             ),
         )
-
-    # 2. Join official channel & cozy group
-    conn.execute(
-        "INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, is_pinned, last_read_at) VALUES ('chat-mur-news', ?, 'member', 0, '')",
-        (user_id,),
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, is_pinned, last_read_at) VALUES ('chat-cozy-group', ?, 'member', 0, '')",
-        (user_id,),
-    )
 
     # 3. Direct chat with Кот Батон
     baton_chat_id = f"dm-{user_id}-baton"
@@ -900,6 +895,164 @@ def schedule_bot_reply(chat_id: str, chat_type: str, trigger_user_id: str, text:
     threading.Thread(target=run, daemon=True).start()
 
 
+# ---------------- PUSH-УВЕДОМЛЕНИЯ ---------------- #
+PUSH_HOSTS = ("fcm.googleapis.com", ".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com")
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def vapid_keys(conn: sqlite3.Connection) -> tuple[str, str]:
+    """Пара ключей сервера: создаётся один раз и хранится в базе."""
+    conn.execute("CREATE TABLE IF NOT EXISTS vapid (private TEXT, public TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL)"
+    )
+    row = conn.execute("SELECT private, public FROM vapid").fetchone()
+    if row:
+        return row["private"], row["public"]
+    key = ec.generate_private_key(ec.SECP256R1())
+    private = _b64(key.private_numbers().private_value.to_bytes(32, "big"))
+    public = _b64(key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+    conn.execute("INSERT INTO vapid VALUES (?, ?)", (private, public))
+    conn.commit()
+    return private, public
+
+
+def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, text: str) -> None:
+    def run():
+        with _db_lock:
+            conn = get_db()
+            try:
+                private, _ = vapid_keys(conn)
+                chat = conn.execute("SELECT type, title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+                subs = conn.execute(
+                    """
+                    SELECT p.endpoint, p.data FROM push_subs p
+                    JOIN chat_members m ON m.user_id = p.user_id
+                    WHERE m.chat_id = ? AND p.user_id != ? AND m.is_muted = 0
+                    """,
+                    (chat_id, sender_id),
+                ).fetchall()
+            finally:
+                conn.close()
+        if not subs:
+            return
+        labels = {"image": "Фотография", "file": "Файл", "voice": "Голосовое сообщение", "sticker": "Стикер", "call": "📞 Входящий звонок"}
+        title = sender_name if chat["type"] == "direct" else f"{sender_name} · {chat['title']}"
+        payload = json.dumps({"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}, ensure_ascii=False)
+        for sub in subs:
+            try:
+                webpush(
+                    json.loads(sub["data"]), payload, vapid_private_key=private,
+                    vapid_claims={"sub": "mailto:push@mur.app"}, ttl=86400, timeout=10,
+                )
+            except WebPushException as err:
+                if err.response is not None and err.response.status_code in (404, 410):
+                    with _db_lock:
+                        conn = get_db()
+                        try:
+                            conn.execute("DELETE FROM push_subs WHERE endpoint = ?", (sub["endpoint"],))
+                            conn.commit()
+                        finally:
+                            conn.close()
+            except Exception as err:  # уведомление не должно ломать отправку
+                print("push:", err)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.route("/api/push/key")
+@require_auth
+def push_key(user):
+    with _db_lock:
+        conn = get_db()
+        try:
+            return jsonify({"key": vapid_keys(conn)[1]})
+        finally:
+            conn.close()
+
+
+@app.route("/api/push/subscribe", methods=["POST", "DELETE"])
+@require_auth
+def push_subscribe(user):
+    data = request.get_json(silent=True) or {}
+    endpoint = str(data.get("endpoint") or "")
+    url = urlparse(endpoint)
+    host = url.hostname or ""
+    # сервер будет слать запросы на этот адрес, поэтому принимаем только службы браузеров
+    if url.scheme != "https" or not any(host == h or (h.startswith(".") and host.endswith(h)) for h in PUSH_HOSTS):
+        return jsonify({"error": "Неизвестная служба уведомлений"}), 400
+    with _db_lock:
+        conn = get_db()
+        try:
+            vapid_keys(conn)
+            if request.method == "DELETE":
+                conn.execute("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?", (endpoint, user["id"]))
+            else:
+                conn.execute("INSERT OR REPLACE INTO push_subs VALUES (?, ?, ?)", (endpoint, user["id"], json.dumps(data)))
+            conn.commit()
+            return jsonify({"ok": True})
+        finally:
+            conn.close()
+
+
+_calls: dict[str, dict] = {}  # кому звонят -> предложение звонка (живёт 45 секунд)
+
+
+@app.route("/api/calls", methods=["GET", "POST"])
+@require_auth
+def calls(user):
+    if request.method == "GET":
+        call = _calls.get(user["id"])
+        return jsonify({"call": call if call and time.time() - call["at"] < 45 else None})
+    data = request.get_json(silent=True) or {}
+    kind, chat_id, call_id = data.get("type"), str(data.get("chat_id")), str(data.get("call_id"))[:64]
+    if kind not in ("offer", "answer", "end"):
+        return jsonify({"error": "Неизвестный сигнал"}), 400
+    with _db_lock:
+        conn = get_db()
+        try:
+            chat = conn.execute("SELECT type FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            members = get_chat_member_ids(conn, chat_id)
+        finally:
+            conn.close()
+    if not chat or chat["type"] != "direct" or user["id"] not in members:
+        return jsonify({"error": "Звонить можно только в личном чате"}), 403
+    peer = next((m for m in members if m != user["id"]), None)
+    if not peer or peer in _bot_user_ids:
+        return jsonify({"error": "Боту позвонить нельзя"}), 400
+    signal = {"type": kind, "chat_id": chat_id, "call_id": call_id, "sdp": str(data.get("sdp") or "")[:20000],
+              "from": serialize_user(user), "at": time.time()}
+    targets = [peer]
+    if kind == "offer":
+        _calls[peer] = signal
+        send_push(chat_id, user["id"], user["display_name"], "call", "")
+    else:
+        for uid in (peer, user["id"]):
+            if _calls.get(uid, {}).get("call_id") == call_id:
+                del _calls[uid]
+        targets.append(user["id"])  # чтобы другие мои устройства перестали звонить
+    publish_to_users(targets, "call", signal)
+    return jsonify({"ok": True})
+
+
+def _front_file(name: str, mimetype: str):
+    folder = STATIC_DIR if (STATIC_DIR / name).is_file() else BASE_DIR
+    return send_from_directory(str(folder), name, mimetype=mimetype)
+
+
+@app.route("/sw.js")
+def service_worker():
+    return _front_file("sw.js", "application/javascript")
+
+
+@app.route("/manifest.json")
+def manifest():
+    return _front_file("manifest.json", "application/manifest+json")
+
+
 # ---------------- ROUTES ---------------- #
 
 @app.route("/")
@@ -929,7 +1082,10 @@ def serve_static_asset(filename: str):
 
 @app.route("/uploads/<path:filename>")
 def serve_upload(filename: str):
-    return send_from_directory(str(UPLOAD_DIR), filename)
+    resp = send_from_directory(str(UPLOAD_DIR), filename)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "sandbox"
+    return resp
 
 
 @app.route("/api/health")
@@ -1112,20 +1268,25 @@ def search_users(user):
     with _db_lock:
         conn = get_db()
         try:
-            if q:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM users
-                    WHERE id != ? AND (ulower(username) LIKE ? OR ulower(display_name) LIKE ?)
-                    ORDER BY is_bot ASC, created_at DESC LIMIT 40
-                    """,
-                    (user["id"], f"%{q}%", f"%{q}%"),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM users WHERE id != ? ORDER BY is_bot ASC, created_at DESC LIMIT 40",
-                    (user["id"],),
-                ).fetchall()
+            # чужие люди находятся только по точному @username
+            rows = conn.execute(
+                """
+                SELECT * FROM users u
+                WHERE u.id != ? AND (
+                    ulower(u.username) = ?
+                    OR (
+                        (u.is_bot = 1 OR EXISTS (
+                            SELECT 1 FROM chats c
+                            JOIN chat_members a ON a.chat_id = c.id AND a.user_id = ?
+                            JOIN chat_members b ON b.chat_id = c.id AND b.user_id = u.id
+                            WHERE c.type = 'direct'))
+                        AND (ulower(u.username) LIKE ? OR ulower(u.display_name) LIKE ?)
+                    )
+                )
+                ORDER BY u.is_bot ASC, u.created_at DESC LIMIT 40
+                """,
+                (user["id"], q, user["id"], f"%{q}%", f"%{q}%"),
+            ).fetchall()
             users = [serialize_user(r) for r in rows]
             users.sort(key=lambda u: (1 if u["is_bot"] else 0, 0 if u["online"] else 1, u["display_name"].lower()))
             return jsonify({"users": users})
@@ -1416,6 +1577,15 @@ def chat_messages(user, chat_id: str):
             reply_to_id = data.get("reply_to_id") or None
             forwarded_from = (data.get("forwarded_from") or "")[:64]
 
+            if msg_type not in ("text", "image", "file", "voice", "sticker"):
+                return jsonify({"error": "Неверный тип сообщения"}), 400
+            if media_url and not str(media_url).startswith("/uploads/"):
+                return jsonify({"error": "Неверная ссылка на файл"}), 400
+            # 3. отвечать можно только на сообщение из этого же чата
+            if reply_to_id and not conn.execute(
+                "SELECT 1 FROM messages WHERE id = ? AND chat_id = ?", (reply_to_id, chat_id)
+            ).fetchone():
+                reply_to_id = None
             if msg_type == "text" and not content:
                 return jsonify({"error": "Пустое сообщение"}), 400
             if msg_type == "sticker" and not sticker_id:
@@ -1460,6 +1630,7 @@ def chat_messages(user, chat_id: str):
                 publish_to_users([uid], "new_message", serialize_message(conn, msg_row, uid))
 
             result_msg = serialize_message(conn, msg_row, user["id"])
+            send_push(chat_id, user["id"], user["display_name"], msg_type, content)
         finally:
             conn.close()
 

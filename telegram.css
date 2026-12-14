@@ -130,3 +130,17 @@ svg.tick { width:17px; height:12px; fill:none; stroke:currentColor; stroke-width
 .btn-secondary { background:none; border:0; color:var(--accent); }
 
 @media (max-width:760px) { .sidebar { width:100%; } .msg-bubble { max-width:85%; } .composer-wrap { padding:6px 8px 8px; } }
+
+.call-screen { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #17212b; color: #fff; }
+.call-name { font-size: 26px; font-weight: 600; }
+.call-status { color: #9fb3c8; }
+.call-buttons { display: flex; gap: 14px; margin-top: 40px; flex-wrap: wrap; justify-content: center; }
+.call-buttons button { border: 0; border-radius: 30px; padding: 16px 22px; font-size: 15px; color: #fff; background: #3a4a5a; cursor: pointer; }
+.call-buttons .green { background: #2faf4f; }
+.call-buttons .red { background: #e0453c; }
+.call-buttons [hidden] { display: none; }
+.push-ask { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0,0,0,.45); }
+.push-ask > div { max-width: 320px; width: 100%; padding: 22px; border-radius: 16px; background: #fff; color: #111; text-align: center; }
+.push-ask p { margin: 8px 0 16px; }
+.push-ask button { display: block; width: 100%; border: 0; border-radius: 10px; padding: 12px; margin-top: 8px; font-size: 15px; cursor: pointer; background: transparent; color: #3390ec; }
+.push-ask [data-yes] { background: #3390ec; color: #fff; }

@@ -25,7 +25,7 @@ export async function apiFetch(url, options = {}) {
     throw new Error("Нет связи с сервером");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Ошибка ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Ошибка ${res.status}`), { status: res.status });
   return data;
 }
 

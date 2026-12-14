@@ -1,4 +1,6 @@
 import { apiFetch, getToken, MurEventStream, setToken } from "./api.js";
+import { enablePush, syncPush, disablePush, askPush } from "./push.js";
+import { startCall, onCallSignal, checkPendingCall } from "./calls.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -258,6 +260,9 @@ async function enterApp() {
   renderDrawerHeader();
   await loadChats();
   connectStream();
+  syncPush().catch(console.error);
+  askPush(showToast);
+  checkPendingCall(state.me.id).catch(console.error);
 
   if (state.inviteUsername && state.me && state.inviteUsername.toLowerCase() !== state.me.username) {
     const inv = state.inviteUsername;
@@ -295,6 +300,7 @@ function connectStream() {
 function handleRealtimeEvent(evt) {
   const { type, payload } = evt || {};
   if (!type) return;
+  if (type === "call") return onCallSignal(payload, state.me.id);
 
   if (type === "new_message") {
     const chat = state.chats.find((c) => c.id === payload.chat_id);
@@ -1645,6 +1651,7 @@ function openInviteModal() {
 async function openNewChatModal(mode = "direct") {
   const res = await apiFetch("/api/users/search");
   const users = res.users || [];
+  let searchNo = 0;
   const selected = new Set();
   let filterText = "";
 
@@ -1708,8 +1715,12 @@ async function openNewChatModal(mode = "direct") {
     if ($("m-cancel")) $("m-cancel").onclick = closeModal;
 
     if ($("nc-filter")) {
-      $("nc-filter").oninput = (e) => {
+      $("nc-filter").oninput = async (e) => {
         filterText = e.target.value.trim().toLowerCase().replace(/^@/, "");
+        const no = ++searchNo;
+        const found = await apiFetch(`/api/users/search?q=${encodeURIComponent(filterText)}`).catch(() => ({ users: [] }));
+        if (no !== searchNo || !$("nc-filter")) return;
+        found.users.filter((u) => !users.some((x) => x.id === u.id)).forEach((u) => users.push(u));
         renderModal(m);
         const f = $("nc-filter");
         f.focus();
@@ -1846,55 +1857,6 @@ function openForwardModal(msgs) {
   });
 }
 
-function openCallModal() {
-  const chat = getActiveChat();
-  if (!chat) return;
-  let sec = 0;
-  let connected = false;
-  openModal(`
-    <div class="call-card" style="margin:auto;">
-      <div class="call-avatar-wrap">
-        <div class="call-avatar-ring"></div>
-        <div class="call-avatar-ring delay"></div>
-        ${renderAvatarHtml(chat, "lg")}
-      </div>
-      <div style="font-size:20px;font-weight:750;">${esc(chat.title)}</div>
-      <div id="call-status" style="font-size:13.5px;color:#a5b4d4;margin-top:6px;">Вызов через Мур-Звонок...</div>
-      <div class="call-actions">
-        <button id="call-mute" class="call-btn" title="Микрофон">🎙️</button>
-        <button id="call-hangup" class="call-btn hangup" title="Завершить">📞</button>
-      </div>
-    </div>
-  `);
-  // Remove outer modal background padding styling cleanly
-  $("modal-card").style.background = "transparent";
-  $("modal-card").style.border = "none";
-  $("modal-card").style.boxShadow = "none";
-
-  const timer = setInterval(() => {
-    sec += 1;
-    if (!connected && sec >= 2) {
-      connected = true;
-    }
-    if (connected && $("call-status")) {
-      $("call-status").textContent = `На связи • ${formatDuration(sec - 1)}`;
-    }
-  }, 1000);
-
-  const cleanup = () => {
-    clearInterval(timer);
-    $("modal-card").style.background = "";
-    $("modal-card").style.border = "";
-    $("modal-card").style.boxShadow = "";
-    closeModal();
-  };
-
-  $("call-mute").onclick = () => {
-    $("call-mute").style.opacity = $("call-mute").style.opacity === "0.45" ? "1" : "0.45";
-  };
-  $("call-hangup").onclick = cleanup;
-}
-
 // ---------------- EMOJI & STICKERS ---------------- #
 function renderEmojiPopover() {
   const content = $("emoji-content");
@@ -1985,8 +1947,10 @@ function wireEvents() {
       else if (act === "new-channel") openNewChatModal("channel");
       else if (act === "new-direct") openNewChatModal("direct");
       else if (act === "settings") openSettingsModal();
+      else if (act === "notify") enablePush().then(showToast).catch((err) => showToast(err.message));
       else if (act === "toggle-theme") $("rail-theme-btn").click();
       else if (act === "logout") {
+        await disablePush().catch(() => {});
         await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
         if (state.stream) state.stream.disconnect();
         setToken("");
@@ -2047,7 +2011,7 @@ function wireEvents() {
   $("chat-header-left").onclick = () => toggleInfoPanel();
   $("chat-info-toggle").onclick = () => toggleInfoPanel();
   $("info-close-btn").onclick = () => toggleInfoPanel(false);
-  $("chat-call-btn").onclick = openCallModal;
+  $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
 
   // Pinned bar
   $("pinned-bar").onclick = (e) => {
@@ -2177,8 +2141,7 @@ function wireEvents() {
   };
   $("modal-backdrop").onclick = (e) => {
     if (e.target === $("modal-backdrop")) {
-      if ($("call-hangup")) $("call-hangup").click();
-      else closeModal();
+      closeModal();
     }
   };
 
@@ -2190,21 +2153,27 @@ function wireEvents() {
   });
 }
 
+async function restoreSession() {
+  let data;
+  try {
+    data = await apiFetch("/api/me");
+  } catch (err) {
+    if (err.status === 401) return setToken("");
+    $("auth-error").textContent = "Сервер просыпается, подождите…";
+    return void setTimeout(restoreSession, 4000);
+  }
+  $("auth-error").textContent = "";
+  state.me = data.user;
+  await enterApp();
+}
+
 async function boot() {
   applyPrefs();
   initAuthUI();
   initInviteBanner();
   wireEvents();
 
-  if (getToken()) {
-    try {
-      const data = await apiFetch("/api/me");
-      state.me = data.user;
-      await enterApp();
-    } catch {
-      setToken("");
-    }
-  }
+  if (getToken()) await restoreSession();
 }
 
 boot();
