@@ -2082,7 +2082,7 @@ function wireEvents() {
   $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
   $("chat-video-btn").onclick = () => startCall(getActiveChat(), true).catch((err) => showToast(err.message));
   initAccount({ getMe: () => state.me, toast: showToast });
-  initPlus({ getMe: () => state.me, getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
+  initPlus({ getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
   initExtra({
     getChat: getActiveChat,
     reply: (id) => { const msg = state.messages.find((m) => m.id === id); if (msg) setReplyTo(msg); },

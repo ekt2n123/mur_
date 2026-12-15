@@ -1,7 +1,6 @@
 // Меню чата «⋯», свои папки, тихие часы, пароль на чат, копилка и анимации
 import { apiFetch } from "./api.js";
 import { sheet, esc } from "./more.js";
-import { chatExtra } from "./account.js";
 
 const $ = (id) => document.getElementById(id);
 const read = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };
@@ -131,7 +130,7 @@ function dateSheet(chat, toast) {
   };
 }
 
-async function chatMenu(chat, toast, me) {
+async function chatMenu(chat, toast) {
   const locks = read("mur_locks");
   const body = sheet(chat.title, `<p data-peer></p>
     <button class="more-btn" data-m="date">Найти по дате</button>
@@ -164,7 +163,6 @@ async function chatMenu(chat, toast, me) {
     block: () => { body.closest(".more-sheet").remove(); $("block-btn").click(); },
   };
   body.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => actions[b.dataset.m]()));
-  chatExtra(chat, me.id, body, toast).catch(console.error);
   if (chat.type !== "direct") return;
   const info = await apiFetch(`/api/chats/${chat.id}/peer`).catch(() => null);
   if (info?.offset == null) return;
@@ -239,7 +237,7 @@ function typingEffects() {
   }).observe(status, { childList: true, subtree: true });
 }
 
-export function initPlus({ getMe, getChat, getChats, toast }) {
+export function initPlus({ getChat, getChats, toast }) {
   typingEffects();
   chips();
   new MutationObserver(filterList).observe($("chat-list"), { childList: true });
@@ -247,7 +245,7 @@ export function initPlus({ getMe, getChat, getChats, toast }) {
   button.style.fontSize = "22px";
   $("block-btn").hidden = true;
   $("block-btn").after(button);
-  button.onclick = () => getChat() && chatMenu(getChat(), toast, getMe());
+  button.onclick = () => getChat() && chatMenu(getChat(), toast);
   document.querySelector('[data-drawer-action="folders"]').onclick = () => foldersSheet(getChats());
   document.querySelector('[data-drawer-action="quiet"]').onclick = () => quietSheet(toast).catch((e) => toast(e.message));
   post("/api/place", { offset: -new Date().getTimezoneOffset() }).catch(() => {});

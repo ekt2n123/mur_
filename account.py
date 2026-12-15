@@ -1,16 +1,21 @@
-"""Вход по Face ID / отпечатку, восстановление пароля через доверенного, «удалить у себя»."""
+"""Вход по Face ID / отпечатку, сброс пароля по почте, «удалить у себя»."""
 import base64
 import hashlib
 import json
+import os
+import re
 import secrets
+import threading
 import time
 from urllib.parse import urlparse
 
+import requests
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 from flask import jsonify, request
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 
 def unb64(text) -> bytes:
@@ -21,7 +26,6 @@ def unb64(text) -> bytes:
 def setup(g: dict) -> None:
     app, require_auth, get_db, db_lock = g["app"], g["require_auth"], g["get_db"], g["_db_lock"]
     challenges: dict[str, float] = {}
-    codes: dict[str, list] = {}  # user_id -> [код, до какого времени, осталось попыток]
 
     def query(sql, args=()):
         with db_lock:
@@ -34,7 +38,6 @@ def setup(g: dict) -> None:
                 conn.close()
 
     query("CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, user_id TEXT, pubkey TEXT)")
-    query("CREATE TABLE IF NOT EXISTS trusted (user_id TEXT PRIMARY KEY, trusted_id TEXT)")
     query("CREATE TABLE IF NOT EXISTS hidden (user_id TEXT, message_id TEXT, PRIMARY KEY (user_id, message_id))")
 
     def password_ok(user, data):
@@ -107,55 +110,94 @@ def setup(g: dict) -> None:
             return jsonify({"error": "Не получилось войти. Войдите по паролю"}), 401
         return new_session(rows[0]["user_id"])
 
-    # ---------- восстановление пароля ----------
-    @app.route("/api/recovery", methods=["GET", "POST"])
-    @require_auth
-    def recovery(user):
-        if request.method == "POST":
-            data = request.get_json(silent=True) or {}
-            if not password_ok(user, data):
-                return jsonify({"error": "Пароль неверный"}), 400
-            query("DELETE FROM trusted WHERE user_id = ?", (user["id"],))
-            if data.get("trusted_id"):
-                query("INSERT INTO trusted VALUES (?, ?)", (user["id"], str(data["trusted_id"])))
-            return jsonify({"ok": True})
-        people = query(
-            """SELECT u.id, u.display_name AS name FROM chats c
-               JOIN chat_members a ON a.chat_id = c.id AND a.user_id = ?
-               JOIN chat_members b ON b.chat_id = c.id AND b.user_id != ?
-               JOIN users u ON u.id = b.user_id WHERE c.type = 'direct' AND u.is_bot = 0""",
-            (user["id"], user["id"]),
-        )
-        mine = query("SELECT trusted_id FROM trusted WHERE user_id = ?", (user["id"],))
-        trusts_me = query("SELECT user_id FROM trusted WHERE trusted_id = ?", (user["id"],))
-        return jsonify({"people": [dict(p) for p in people], "trusted": mine[0]["trusted_id"] if mine else "",
-                        "trusts_me": [r["user_id"] for r in trusts_me]})
+    # ---------- почта и сброс пароля ----------
+    api_key = os.environ.get("BREVO_API_KEY", "").strip()
+    sender = os.environ.get("MAIL_FROM", "").strip()
+    site = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")  # из запроса адрес брать нельзя: его можно подделать
+    ready = bool(api_key and sender and site)
+    pending: dict[str, list] = {}  # user_id -> [почта, код, до какого времени, осталось попыток]
+    sent_at: dict[str, float] = {}
+    query("CREATE TABLE IF NOT EXISTS emails (user_id TEXT PRIMARY KEY, email TEXT)")
+    signer = URLSafeTimedSerializer(query("SELECT value FROM secret")[0]["value"], salt="reset")
 
-    @app.route("/api/recovery/code", methods=["POST"])
+    def send_mail(to, subject, text):
+        try:
+            res = requests.post("https://api.brevo.com/v3/smtp/email", timeout=20, headers={"api-key": api_key}, json={
+                "sender": {"name": "Мур", "email": sender}, "to": [{"email": to}], "subject": subject, "textContent": text,
+            })
+            res.raise_for_status()
+            return True
+        except Exception as err:
+            print("mail:", err, getattr(getattr(err, "response", None), "text", "")[:300])
+            return False
+
+    def too_often(key):
+        now = time.time()
+        if now - sent_at.get(key, 0) < 90:
+            return True
+        sent_at[key] = now
+        return False
+
+    @app.route("/api/email", methods=["GET", "POST"])
     @require_auth
-    def recovery_code(user):
-        owner = str((request.get_json(silent=True) or {}).get("user_id"))
-        if not query("SELECT 1 FROM trusted WHERE user_id = ? AND trusted_id = ?", (owner, user["id"])):
-            return jsonify({"error": "Вас не назначили доверенным"}), 403
-        code = f"{secrets.randbelow(10**8):08d}"
-        codes[owner] = [code, time.time() + 900, 5]
-        return jsonify({"code": code})
+    def email_setup(user):
+        if request.method == "GET":
+            rows = query("SELECT email FROM emails WHERE user_id = ?", (user["id"],))
+            return jsonify({"email": rows[0]["email"] if rows else "", "ready": ready})
+        data = request.get_json(silent=True) or {}
+        if data.get("code"):
+            entry = pending.get(user["id"])
+            if not entry or entry[2] < time.time() or entry[3] <= 0:
+                return jsonify({"error": "Код устарел, отправьте новый"}), 400
+            entry[3] -= 1
+            if not secrets.compare_digest(entry[1].encode(), str(data["code"]).strip().encode()):
+                return jsonify({"error": "Код неверный"}), 400
+            query("INSERT OR REPLACE INTO emails VALUES (?, ?)", (user["id"], entry[0]))
+            pending.pop(user["id"], None)
+            return jsonify({"ok": True})
+        if not password_ok(user, data):
+            return jsonify({"error": "Пароль неверный"}), 400
+        email = str(data.get("email") or "").strip()[:120]
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return jsonify({"error": "Проверьте адрес почты"}), 400
+        if not ready:
+            return jsonify({"error": "Отправка писем ещё не настроена на сервере"}), 501
+        if too_often("confirm:" + user["id"]):
+            return jsonify({"error": "Подождите пару минут"}), 429
+        code = f"{secrets.randbelow(10**6):06d}"
+        pending[user["id"]] = [email, code, time.time() + 900, 5]
+        if not send_mail(email, "Код подтверждения Мур", f"Ваш код: {code}\nОн действует 15 минут."):
+            return jsonify({"error": "Письмо не отправилось"}), 502
+        return jsonify({"ok": True})
+
+    @app.route("/api/recovery/email", methods=["POST"])
+    def recovery_email():
+        data = request.get_json(silent=True) or {}
+        if not ready:
+            return jsonify({"error": "Отправка писем ещё не настроена на сервере"}), 501
+        username = g["normalize_username"](str(data.get("username", "")))
+        rows = query("""SELECT u.id, u.password_hash, e.email FROM users u JOIN emails e ON e.user_id = u.id
+                        WHERE u.username = ?""", (username,))
+        if rows and not too_often("reset:" + rows[0]["id"]):
+            token = signer.dumps([rows[0]["id"], rows[0]["password_hash"][:16]])
+            text = f"Чтобы задать новый пароль, откройте ссылку (действует 30 минут):\n{site}/?reset={token}\n\nЕсли это не вы, просто удалите письмо."
+            threading.Thread(target=send_mail, args=(rows[0]["email"], "Сброс пароля Мур", text), daemon=True).start()
+        # одинаковый ответ, чтобы нельзя было узнать, у кого привязана почта
+        return jsonify({"ok": True})
 
     @app.route("/api/recovery/reset", methods=["POST"])
     def recovery_reset():
         data = request.get_json(silent=True) or {}
-        rows = query("SELECT id FROM users WHERE username = ?", (g["normalize_username"](str(data.get("username", ""))),))
-        entry = codes.get(rows[0]["id"]) if rows else None
         password = str(data.get("password") or "")
         if len(password) < 4:
             return jsonify({"error": "Пароль должен быть не короче 4 символов"}), 400
-        if not entry or entry[1] < time.time() or entry[2] <= 0:
-            return jsonify({"error": "Код неверный или устарел"}), 400
-        entry[2] -= 1
-        if not secrets.compare_digest(entry[0], str(data.get("code", "")).strip()):
-            return jsonify({"error": "Код неверный или устарел"}), 400
-        user_id = rows[0]["id"]
-        codes.pop(user_id, None)
+        try:
+            user_id, mark = signer.loads(str(data.get("token")), max_age=1800)
+        except BadData:
+            return jsonify({"error": "Ссылка устарела. Запросите новую"}), 400
+        rows = query("SELECT password_hash FROM users WHERE id = ?", (user_id,))
+        if not rows or rows[0]["password_hash"][:16] != mark:
+            return jsonify({"error": "Ссылка уже использована"}), 400
         pw_hash, salt = g["hash_password"](password)
         query("UPDATE users SET password_hash = ?, salt = ? WHERE id = ?", (pw_hash, salt, user_id))
         query("DELETE FROM sessions WHERE user_id = ?", (user_id,))

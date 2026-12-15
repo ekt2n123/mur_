@@ -1,4 +1,4 @@
-// Face ID / отпечаток, восстановление пароля, подпись к фото, увеличение фото, самообновление
+// Face ID / отпечаток, сброс пароля по почте, подпись к фото, увеличение фото, самообновление
 import { apiFetch, setToken } from "./api.js";
 import { sheet, esc } from "./more.js";
 
@@ -34,18 +34,29 @@ async function loginWithKey() {
 }
 
 function forgotSheet() {
-  const body = sheet("Забыли пароль", `<p>Попросите доверенного человека открыть чат с вами → ⋯ → «Код восстановления».</p>
-    <input class="field-input" data-u placeholder="Ваш @username" autocapitalize="none" autocorrect="off">
-    <input class="field-input" data-c placeholder="Код из 8 цифр" inputmode="numeric">
-    <input class="field-input" data-p type="password" placeholder="Новый пароль" autocomplete="new-password">
-    <button class="more-btn">Сменить пароль и войти</button><p data-e></p>`);
+  const body = sheet("Забыли пароль", `<p>Пришлём ссылку на привязанную почту.</p>
+    <input class="field-input" placeholder="Ваш @username" autocapitalize="none" autocorrect="off">
+    <button class="more-btn">Отправить письмо</button><p data-e></p>`);
+  body.querySelector("button").onclick = async () => {
+    const note = body.querySelector("[data-e]");
+    try {
+      await post("/api/recovery/email", { username: body.querySelector("input").value });
+      note.textContent = "Если к этому аккаунту привязана почта, письмо уже в пути. Проверьте и папку «Спам».";
+    } catch (err) {
+      note.textContent = err.message;
+    }
+  };
+}
+
+/** Открыли ссылку из письма */
+function resetSheet(token) {
+  const body = sheet("Новый пароль", `<input class="field-input" type="password" placeholder="Новый пароль" autocomplete="new-password">
+    <button class="more-btn">Сохранить</button><p data-e></p>`);
   body.querySelector("button").onclick = async () => {
     try {
-      const data = await post("/api/recovery/reset", {
-        username: body.querySelector("[data-u]").value, code: body.querySelector("[data-c]").value, password: body.querySelector("[data-p]").value,
-      });
+      const data = await post("/api/recovery/reset", { token, password: body.querySelector("input").value });
       setToken(data.token);
-      location.reload();
+      location.replace("/");
     } catch (err) {
       body.querySelector("[data-e]").textContent = err.message;
     }
@@ -53,38 +64,24 @@ function forgotSheet() {
 }
 
 async function securitySheet(me, toast) {
-  const info = await apiFetch("/api/recovery");
+  const info = await apiFetch("/api/email");
   const body = sheet("Безопасность", `<input class="field-input" data-p type="password" placeholder="Ваш пароль (для изменений)" autocomplete="current-password">
     ${canKey() ? `<button class="more-btn" data-key>Включить вход по Face ID / отпечатку</button>` : "<p>Этот браузер не умеет входить по лицу или отпечатку</p>"}
-    <label>Доверенный человек: поможет, если забудете пароль. Он сможет сменить ваш пароль, выбирайте только того, кому верите.
-    <select class="field-input" data-t><option value="">Никто</option>${info.people.map((p) => `<option value="${esc(p.id)}" ${p.id === info.trusted ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
-    <button class="more-btn" data-save>Сохранить доверенного</button>`);
-  const password = () => body.querySelector("[data-p]").value;
+    <label>Почта для сброса пароля ${info.email ? `(привязана: ${esc(info.email)})` : ""}</label>
+    <input class="field-input" data-m type="email" placeholder="you@mail.ru" autocapitalize="none">
+    <button class="more-btn" data-send>Отправить код на почту</button>
+    <input class="field-input" data-c placeholder="Код из письма" inputmode="numeric">
+    <button class="more-btn" data-confirm>Привязать почту</button>
+    ${info.ready ? "" : "<p>Отправка писем ещё не настроена на сервере.</p>"}`);
+  const value = (key) => body.querySelector(`[data-${key}]`).value;
   body.querySelector("[data-key]")?.addEventListener("click", () => {
-    if (!password()) return toast("Сначала введите пароль");
-    enableKey(me, password()).then(() => toast("Готово. Теперь можно входить без пароля"), (e) => toast(e.name === "NotAllowedError" ? "Отменено" : e.message));
+    if (!value("p")) return toast("Сначала введите пароль");
+    enableKey(me, value("p")).then(() => toast("Готово. Теперь можно входить без пароля"), (e) => toast(e.name === "NotAllowedError" ? "Отменено" : e.message));
   });
-  body.querySelector("[data-save]").onclick = () =>
-    post("/api/recovery", { password: password(), trusted_id: body.querySelector("[data-t]").value }).then(() => toast("Сохранено"), (e) => toast(e.message));
-}
-
-/** Кнопка «Код восстановления» в меню чата, если собеседник доверяет мне */
-export async function chatExtra(chat, myId, body, toast) {
-  if (chat.type !== "direct") return;
-  const { trusts_me, people } = await apiFetch("/api/recovery");
-  const peer = people.find((p) => trusts_me.includes(p.id) && p.name === chat.title);
-  if (!peer) return;
-  const button = Object.assign(document.createElement("button"), { className: "more-btn", textContent: "Код восстановления пароля" });
-  button.onclick = async () => {
-    if (!confirm("Давайте код только если уверены, что просит сам человек (лучше по телефону). Создать?")) return;
-    try {
-      const { code } = await post("/api/recovery/code", { user_id: peer.id });
-      sheet("Код на 15 минут", `<p style="font-size:30px;text-align:center">${esc(code)}</p>`);
-    } catch (err) {
-      toast(err.message);
-    }
-  };
-  body.append(button);
+  body.querySelector("[data-send]").onclick = () =>
+    post("/api/email", { email: value("m"), password: value("p") }).then(() => toast("Код отправлен, проверьте почту и «Спам»"), (e) => toast(e.message));
+  body.querySelector("[data-confirm]").onclick = () =>
+    post("/api/email", { code: value("c") }).then(() => { toast("Почта привязана"); body.closest(".more-sheet").remove(); }, (e) => toast(e.message));
 }
 
 /** Окно с подписью перед отправкой фото. null — передумали */
@@ -144,6 +141,9 @@ export function initAccount({ getMe, toast }) {
   autoUpdate().catch(console.error);
   document.querySelector('[data-drawer-action="security"]').onclick = () => securitySheet(getMe(), toast).catch((e) => toast(e.message));
 }
+
+const resetToken = new URLSearchParams(location.search).get("reset");
+if (resetToken) resetSheet(resetToken);
 
 // кнопки на экране входа
 const form = $("auth-form");
