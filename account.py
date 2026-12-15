@@ -1,21 +1,16 @@
-"""Вход по Face ID / отпечатку, сброс пароля по почте, «удалить у себя»."""
+"""Вход по Face ID / отпечатку, «удалить у себя»."""
 import base64
 import hashlib
 import json
-import os
-import re
 import secrets
-import threading
 import time
 from urllib.parse import urlparse
 
-import requests
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 from flask import jsonify, request
-from itsdangerous import BadData, URLSafeTimedSerializer
 
 
 def unb64(text) -> bytes:
@@ -109,100 +104,6 @@ def setup(g: dict) -> None:
         except (InvalidSignature, ValueError, TypeError):
             return jsonify({"error": "Не получилось войти. Войдите по паролю"}), 401
         return new_session(rows[0]["user_id"])
-
-    # ---------- почта и сброс пароля ----------
-    script = os.environ.get("MAIL_SCRIPT_URL", "").strip()  # Google Apps Script, шлёт письма с Gmail владельца
-    secret = os.environ.get("MAIL_SECRET", "").strip()
-    site = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")  # из запроса адрес брать нельзя: его можно подделать
-    ready = bool(script.startswith("https://script.google.com/") and secret and site)
-    pending: dict[str, list] = {}  # user_id -> [почта, код, до какого времени, осталось попыток]
-    sent_at: dict[str, float] = {}
-    query("CREATE TABLE IF NOT EXISTS emails (user_id TEXT PRIMARY KEY, email TEXT)")
-    signer = URLSafeTimedSerializer(query("SELECT value FROM secret")[0]["value"], salt="reset")
-
-    def send_mail(to, subject, text):
-        try:
-            res = requests.post(script, timeout=30, json={"secret": secret, "to": to, "subject": subject, "text": text})
-            res.raise_for_status()
-            if res.text.strip() != "ok":
-                raise ValueError(res.text[:200])
-            return True
-        except Exception as err:
-            print("mail:", err)
-            return False
-
-    def too_often(key):
-        now = time.time()
-        if now - sent_at.get(key, 0) < 90:
-            return True
-        sent_at[key] = now
-        return False
-
-    @app.route("/api/email", methods=["GET", "POST"])
-    @require_auth
-    def email_setup(user):
-        if request.method == "GET":
-            rows = query("SELECT email FROM emails WHERE user_id = ?", (user["id"],))
-            return jsonify({"email": rows[0]["email"] if rows else "", "ready": ready})
-        data = request.get_json(silent=True) or {}
-        if data.get("code"):
-            entry = pending.get(user["id"])
-            if not entry or entry[2] < time.time() or entry[3] <= 0:
-                return jsonify({"error": "Код устарел, отправьте новый"}), 400
-            entry[3] -= 1
-            if not secrets.compare_digest(entry[1].encode(), str(data["code"]).strip().encode()):
-                return jsonify({"error": "Код неверный"}), 400
-            query("INSERT OR REPLACE INTO emails VALUES (?, ?)", (user["id"], entry[0]))
-            pending.pop(user["id"], None)
-            return jsonify({"ok": True})
-        if not password_ok(user, data):
-            return jsonify({"error": "Пароль неверный"}), 400
-        email = str(data.get("email") or "").strip()[:120]
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-            return jsonify({"error": "Проверьте адрес почты"}), 400
-        if not ready:
-            return jsonify({"error": "Отправка писем ещё не настроена на сервере"}), 501
-        if too_often("confirm:" + user["id"]):
-            return jsonify({"error": "Подождите пару минут"}), 429
-        code = f"{secrets.randbelow(10**6):06d}"
-        pending[user["id"]] = [email, code, time.time() + 900, 5]
-        if not send_mail(email, "Код подтверждения Мур", f"Ваш код: {code}\nОн действует 15 минут."):
-            return jsonify({"error": "Письмо не отправилось"}), 502
-        return jsonify({"ok": True})
-
-    @app.route("/api/recovery/email", methods=["POST"])
-    def recovery_email():
-        data = request.get_json(silent=True) or {}
-        if not ready:
-            return jsonify({"error": "Отправка писем ещё не настроена на сервере"}), 501
-        username = g["normalize_username"](str(data.get("username", "")))
-        rows = query("""SELECT u.id, u.password_hash, e.email FROM users u JOIN emails e ON e.user_id = u.id
-                        WHERE u.username = ?""", (username,))
-        if rows and not too_often("reset:" + rows[0]["id"]):
-            token = signer.dumps([rows[0]["id"], rows[0]["password_hash"][:16]])
-            text = f"Чтобы задать новый пароль, откройте ссылку (действует 30 минут):\n{site}/?reset={token}\n\nЕсли это не вы, просто удалите письмо."
-            threading.Thread(target=send_mail, args=(rows[0]["email"], "Сброс пароля Мур", text), daemon=True).start()
-        # одинаковый ответ, чтобы нельзя было узнать, у кого привязана почта
-        return jsonify({"ok": True})
-
-    @app.route("/api/recovery/reset", methods=["POST"])
-    def recovery_reset():
-        data = request.get_json(silent=True) or {}
-        password = str(data.get("password") or "")
-        if len(password) < 4:
-            return jsonify({"error": "Пароль должен быть не короче 4 символов"}), 400
-        try:
-            user_id, mark = signer.loads(str(data.get("token")), max_age=1800)
-        except BadData:
-            return jsonify({"error": "Ссылка устарела. Запросите новую"}), 400
-        rows = query("SELECT password_hash FROM users WHERE id = ?", (user_id,))
-        if not rows or rows[0]["password_hash"][:16] != mark:
-            return jsonify({"error": "Ссылка уже использована"}), 400
-        pw_hash, salt = g["hash_password"](password)
-        query("UPDATE users SET password_hash = ?, salt = ? WHERE id = ?", (pw_hash, salt, user_id))
-        query("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-        query("DELETE FROM passkeys WHERE user_id = ?", (user_id,))
-        return new_session(user_id)
 
     # ---------- удалить у себя ----------
     @app.route("/api/messages/<msg_id>/hide", methods=["POST"])

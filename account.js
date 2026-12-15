@@ -1,4 +1,4 @@
-// Face ID / отпечаток, сброс пароля по почте, подпись к фото, увеличение фото, самообновление
+// Face ID / отпечаток, подпись к фото, увеличение фото, самообновление
 import { apiFetch, setToken } from "./api.js";
 import { sheet, esc } from "./more.js";
 
@@ -33,55 +33,16 @@ async function loginWithKey() {
   location.reload();
 }
 
-function forgotSheet() {
-  const body = sheet("Забыли пароль", `<p>Пришлём ссылку на привязанную почту.</p>
-    <input class="field-input" placeholder="Ваш @username" autocapitalize="none" autocorrect="off">
-    <button class="more-btn">Отправить письмо</button><p data-e></p>`);
-  body.querySelector("button").onclick = async () => {
-    const note = body.querySelector("[data-e]");
-    try {
-      await post("/api/recovery/email", { username: body.querySelector("input").value });
-      note.textContent = "Если к этому аккаунту привязана почта, письмо уже в пути. Проверьте и папку «Спам».";
-    } catch (err) {
-      note.textContent = err.message;
-    }
-  };
-}
-
-/** Открыли ссылку из письма */
-function resetSheet(token) {
-  const body = sheet("Новый пароль", `<input class="field-input" type="password" placeholder="Новый пароль" autocomplete="new-password">
-    <button class="more-btn">Сохранить</button><p data-e></p>`);
-  body.querySelector("button").onclick = async () => {
-    try {
-      const data = await post("/api/recovery/reset", { token, password: body.querySelector("input").value });
-      setToken(data.token);
-      location.replace("/");
-    } catch (err) {
-      body.querySelector("[data-e]").textContent = err.message;
-    }
-  };
-}
-
-async function securitySheet(me, toast) {
-  const info = await apiFetch("/api/email");
-  const body = sheet("Безопасность", `<input class="field-input" data-p type="password" placeholder="Ваш пароль (для изменений)" autocomplete="current-password">
-    ${canKey() ? `<button class="more-btn" data-key>Включить вход по Face ID / отпечатку</button>` : "<p>Этот браузер не умеет входить по лицу или отпечатку</p>"}
-    <label>Почта для сброса пароля ${info.email ? `(привязана: ${esc(info.email)})` : ""}</label>
-    <input class="field-input" data-m type="email" placeholder="you@mail.ru" autocapitalize="none">
-    <button class="more-btn" data-send>Отправить код на почту</button>
-    <input class="field-input" data-c placeholder="Код из письма" inputmode="numeric">
-    <button class="more-btn" data-confirm>Привязать почту</button>
-    ${info.ready ? "" : "<p>Отправка писем ещё не настроена на сервере.</p>"}`);
-  const value = (key) => body.querySelector(`[data-${key}]`).value;
-  body.querySelector("[data-key]")?.addEventListener("click", () => {
-    if (!value("p")) return toast("Сначала введите пароль");
-    enableKey(me, value("p")).then(() => toast("Готово. Теперь можно входить без пароля"), (e) => toast(e.name === "NotAllowedError" ? "Отменено" : e.message));
+function securitySheet(me, toast) {
+  const body = sheet("Безопасность", canKey()
+    ? `<input class="field-input" data-p type="password" placeholder="Ваш пароль" autocomplete="current-password">
+       <button class="more-btn">Включить вход по Face ID / отпечатку</button>`
+    : "<p>Этот браузер не умеет входить по лицу или отпечатку</p>");
+  body.querySelector("button")?.addEventListener("click", () => {
+    const password = body.querySelector("[data-p]").value;
+    if (!password) return toast("Сначала введите пароль");
+    enableKey(me, password).then(() => toast("Готово. Теперь можно входить без пароля"), (e) => toast(e.name === "NotAllowedError" ? "Отменено" : e.message));
   });
-  body.querySelector("[data-send]").onclick = () =>
-    post("/api/email", { email: value("m"), password: value("p") }).then(() => toast("Код отправлен, проверьте почту и «Спам»"), (e) => toast(e.message));
-  body.querySelector("[data-confirm]").onclick = () =>
-    post("/api/email", { code: value("c") }).then(() => { toast("Почта привязана"); body.closest(".more-sheet").remove(); }, (e) => toast(e.message));
 }
 
 /** Окно с подписью перед отправкой фото. null — передумали */
@@ -139,16 +100,12 @@ async function autoUpdate() {
 export function initAccount({ getMe, toast }) {
   zoom();
   autoUpdate().catch(console.error);
-  document.querySelector('[data-drawer-action="security"]').onclick = () => securitySheet(getMe(), toast).catch((e) => toast(e.message));
+  document.querySelector('[data-drawer-action="security"]').onclick = () => securitySheet(getMe(), toast);
 }
 
-const resetToken = new URLSearchParams(location.search).get("reset");
-if (resetToken) resetSheet(resetToken);
-
-// кнопки на экране входа
-const form = $("auth-form");
-for (const [text, run] of [["Войти по Face ID / отпечатку", canKey() && (() => loginWithKey().catch((e) => ($("auth-error").textContent = e.name === "NotAllowedError" ? "" : e.message)))], ["Забыли пароль?", forgotSheet]]) {
-  if (!run) continue;
-  const button = Object.assign(document.createElement("button"), { type: "button", className: "auth-link", textContent: text, onclick: run });
-  form.after(button);
+// кнопка на экране входа
+if (canKey()) {
+  const button = Object.assign(document.createElement("button"), { type: "button", className: "auth-link", textContent: "Войти по Face ID / отпечатку" });
+  button.onclick = () => loginWithKey().catch((e) => ($("auth-error").textContent = e.name === "NotAllowedError" ? "" : e.message));
+  $("auth-form").after(button);
 }
