@@ -121,6 +121,18 @@ def get_chat_member_ids(conn: sqlite3.Connection, chat_id: str) -> list[str]:
     return [r["user_id"] for r in rows]
 
 
+def _seen_hidden(uid: str) -> bool:
+    try:
+        conn = get_db()
+        try:
+            r = conn.execute("SELECT hide_seen FROM users WHERE id = ?", (uid,)).fetchone()
+            return bool(r and r["hide_seen"])
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
 def is_user_online(user_id: str) -> bool:
     if user_id in _bot_user_ids:
         return True
@@ -481,6 +493,7 @@ def provision_starter_chats(conn: sqlite3.Connection, user_id: str, display_name
 
 def serialize_user(row: sqlite3.Row) -> dict:
     uid = row["id"]
+    hidden = bool("hide_seen" in row.keys() and row["hide_seen"])
     return {
         "id": uid,
         "username": row["username"],
@@ -489,8 +502,9 @@ def serialize_user(row: sqlite3.Row) -> dict:
         "avatar_color": row["avatar_color"],
         "avatar_url": row["avatar_url"] or "",
         "is_bot": bool(row["is_bot"]),
-        "online": is_user_online(uid),
-        "last_seen": row["last_seen"],
+        "online": False if hidden else is_user_online(uid),
+        "last_seen": "" if hidden else row["last_seen"],
+        "hide_seen": hidden,
     }
 
 
@@ -1965,7 +1979,8 @@ def sse_events(user):
                 peer_ids = [r["user_id"] for r in peers]
             finally:
                 conn.close()
-        publish_to_users(peer_ids, "presence", {"user_id": uid, "online": True, "last_seen": utc_now()})
+        if not _seen_hidden(uid):
+            publish_to_users(peer_ids, "presence", {"user_id": uid, "online": True, "last_seen": utc_now()})
 
     def generate():
         try:
@@ -2002,7 +2017,8 @@ def sse_events(user):
                         peer_ids = [r["user_id"] for r in peers]
                     finally:
                         conn.close()
-                publish_to_users(peer_ids, "presence", {"user_id": uid, "online": False, "last_seen": now})
+                if not _seen_hidden(uid):
+                    publish_to_users(peer_ids, "presence", {"user_id": uid, "online": False, "last_seen": now})
 
     return Response(
         stream_with_context(generate()),

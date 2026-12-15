@@ -6,6 +6,7 @@ import { messageItems, messageAction, drawerAction } from "./more.js";
 import { initPlus, unlock, readersAction, savedVoice, celebrate } from "./plus.js";
 import { sendText, flush } from "./reliable.js";
 import { initAccount, askCaption } from "./account.js";
+import { initPolish, pinOrder, orderSheet, soundFor, soundSheet } from "./polish.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -354,7 +355,7 @@ function handleRealtimeEvent(evt) {
       chat.last_message = payload;
       if (payload.sender_id !== state.me.id && state.activeChatId !== payload.chat_id) {
         chat.unread_count = (chat.unread_count || 0) + 1;
-        if (!chat.is_muted) soundEngine.playIncoming();
+        if (!chat.is_muted) soundEngine.playIncoming(soundFor(chat.id));
       }
       sortChats();
       renderChatList();
@@ -449,6 +450,7 @@ function handleRealtimeEvent(evt) {
 function sortChats() {
   state.chats.sort((a, b) => {
     if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+    if (a.is_pinned) { const o = pinOrder(); const d = (o.indexOf(a.id) + 1 || 999) - (o.indexOf(b.id) + 1 || 999); if (d) return d; }
     const ta = new Date(a.last_message?.created_at || a.created_at).getTime();
     const tb = new Date(b.last_message?.created_at || b.created_at).getTime();
     return tb - ta;
@@ -1372,6 +1374,8 @@ function openChatContextMenu(x, y, chatId) {
   menu.innerHTML = `
     <button class="context-item" data-cact="pin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M5 17h14l-3-5V4H8v8z"/></svg>${chat.is_pinned ? "Открепить" : "Закрепить"}</button>
     <button class="context-item" data-cact="mute">${chat.is_muted ? '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 21h4"/></svg>Включить звук' : '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 21h4"/></svg>Без звука'}</button>
+    ${chat.is_pinned ? '<button class="context-item" data-cact="order">Порядок закреплённых</button>' : ""}
+    <button class="context-item" data-cact="sound">Звук этого чата</button>
     <button class="context-item" data-cact="read"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Пометить прочитанным</button>
     ${chat.type !== "saved" ? `<button class="context-item danger" data-cact="delete"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg>Удалить чат</button>` : ""}
   `;
@@ -1387,6 +1391,10 @@ function openChatContextMenu(x, y, chatId) {
       } else if (act === "mute") {
         await apiFetch(`/api/chats/${chatId}/preferences`, { method: "PATCH", body: JSON.stringify({ is_muted: !chat.is_muted }) });
         await loadChats();
+      } else if (act === "order") {
+        orderSheet(state.chats, () => { sortChats(); renderChatList(); });
+      } else if (act === "sound") {
+        soundSheet(chat.id, chat.title);
       } else if (act === "read") {
         await apiFetch(`/api/chats/${chatId}/read`, { method: "POST" });
         chat.unread_count = 0;
@@ -2082,6 +2090,7 @@ function wireEvents() {
   $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
   $("chat-video-btn").onclick = () => startCall(getActiveChat(), true).catch((err) => showToast(err.message));
   initAccount({ getMe: () => state.me, toast: showToast });
+  initPolish(() => state.me);
   initPlus({ getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
   initExtra({
     getChat: getActiveChat,

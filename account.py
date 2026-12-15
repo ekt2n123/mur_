@@ -22,6 +22,29 @@ def setup(g: dict) -> None:
     app, require_auth, get_db, db_lock = g["app"], g["require_auth"], g["get_db"], g["_db_lock"]
     challenges: dict[str, float] = {}
 
+    with db_lock:
+        _c = get_db()
+        try:
+            _c.execute("ALTER TABLE users ADD COLUMN hide_seen INTEGER DEFAULT 0")
+            _c.commit()
+        except Exception:
+            pass
+        finally:
+            _c.close()
+
+    @app.route("/api/privacy", methods=["POST"])
+    @require_auth
+    def set_privacy(user):
+        on = int(bool((request.get_json(silent=True) or {}).get("hide_seen")))
+        with db_lock:
+            c = get_db()
+            try:
+                c.execute("UPDATE users SET hide_seen = ? WHERE id = ?", (on, user["id"]))
+                c.commit()
+            finally:
+                c.close()
+        return jsonify({"hide_seen": bool(on)})
+
     def query(sql, args=()):
         with db_lock:
             conn = get_db()

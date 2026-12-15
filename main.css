@@ -2091,3 +2091,8 @@ a:hover {
     display: inline-flex;
   }
 }
+
+.lb-btn{position:absolute;z-index:5;background:rgba(0,0,0,.45);color:#fff;border:0;border-radius:20px;padding:8px 14px;font-size:15px}
+.lb-prev,.lb-next{top:50%;font-size:30px;line-height:1;padding:6px 14px}
+.lb-prev{left:8px}.lb-next{right:8px}
+.lb-save{bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%)}
