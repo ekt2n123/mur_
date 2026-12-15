@@ -58,6 +58,19 @@ def setup(g: dict) -> None:
         return room
 
     # ---------- звонки ----------
+    @app.route("/api/ice")
+    @require_auth
+    def ice(user):
+        import os
+        servers = [{"urls": "stun:stun.l.google.com:19302"}]
+        urls = [u.strip() for u in os.environ.get("TURN_URLS", "").split(",") if u.strip()]
+        if urls:
+            servers.append({"urls": urls, "username": os.environ.get("TURN_USER", ""), "credential": os.environ.get("TURN_PASS", "")})
+        else:  # общий бесплатный ретранслятор, чтобы звонок шёл через мобильный интернет
+            servers.append({"urls": ["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443", "turn:openrelay.metered.ca:443?transport=tcp"],
+                            "username": "openrelayproject", "credential": "openrelayproject"})
+        return jsonify({"servers": servers})
+
     @app.route("/api/calls", methods=["GET", "POST"])
     @require_auth
     def calls(user):

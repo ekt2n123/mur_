@@ -7,37 +7,106 @@ let box = null;
 const api = (action, c, extra = {}) =>
   apiFetch("/api/calls", { method: "POST", body: JSON.stringify({ action, chat_id: c.chatId, call_id: c.id, video: c.video, ...extra }) });
 
+const IC = {
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  cam: '<path d="M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3"/>',
+  flip: '<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2M20 4v4h-4M4 20v-4h4"/>',
+  screen: '<path d="M3 5h18v11H3zM8 20h8M12 16v4"/>',
+  end: '<path d="M3 15c5-5 13-5 18 0l-3 3-3-2v-2a10 10 0 0 0-6 0v2l-3 2z"/>',
+  phone: '<path d="M5 4h4l2 5-2 1a11 11 0 0 0 5 5l1-2 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+};
+const btn = (c, icon, label, cls = "") => `<div class="cb"><button data-c="${c}" class="${cls}" aria-label="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[icon]}</svg></button><span>${label}</span></div>`;
+
+// рингтон, пока звонит (без файлов)
+let ringCtx = null, ringTimer = null;
+function ring(on) {
+  clearInterval(ringTimer);
+  ringTimer = null;
+  if (!on) return;
+  const beep = () => {
+    try {
+      ringCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (ringCtx.state === "suspended") ringCtx.resume();
+      [0, 0.25].forEach((d) => {
+        const t = ringCtx.currentTime + d, o = ringCtx.createOscillator(), g = ringCtx.createGain();
+        o.frequency.value = 440 + d * 400;
+        g.gain.setValueAtTime(0.08, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+        o.connect(g).connect(ringCtx.destination);
+        o.start(t);
+        o.stop(t + 0.22);
+      });
+    } catch { /* ok */ }
+  };
+  beep();
+  ringTimer = setInterval(beep, 2000);
+}
+
+let wake = null;
+const keepAwake = async (on) => {
+  try {
+    if (on) wake = await navigator.wakeLock?.request("screen");
+    else { await wake?.release(); wake = null; }
+  } catch { /* ok */ }
+};
+
 function show(status) {
   if (!box) {
     box = document.createElement("div");
     box.className = "call-screen";
     box.innerHTML = `<div class="call-grid"></div><video class="local" autoplay muted playsinline></video>
-      <div class="call-name"></div><div class="call-status"></div>
+      <div class="call-center"><div class="call-avatar"><i></i><i></i><b></b></div>
+      <div class="call-name"></div><div class="call-status"></div></div>
       <div class="call-buttons">
-        <button data-c="mute">Микрофон</button>
-        <button data-c="screen">Показать экран</button>
-        <button data-c="accept" class="green">Ответить</button>
-        <button data-c="end" class="red">Завершить</button>
+        <div class="call-row call-row-in">${btn("end", "end", "Отклонить", "red")}${btn("accept", "phone", "Ответить", "green")}</div>
+        <div class="call-row call-row-live">${btn("mute", "mic", "Микрофон")}${btn("cam", "cam", "Камера")}${btn("flip", "flip", "Перевернуть")}${btn("screen", "screen", "Экран")}${btn("end2", "end", "Завершить", "red")}</div>
       </div>`;
-    box.querySelector('[data-c="mute"]').onclick = (e) => {
+    const q = (n) => box.querySelector(`[data-c="${n}"]`);
+    q("mute").onclick = (e) => {
       const track = call?.mic?.getAudioTracks()[0];
       if (!track) return;
       track.enabled = !track.enabled;
-      e.target.textContent = track.enabled ? "Микрофон" : "Микрофон выкл";
+      e.currentTarget.classList.toggle("off", !track.enabled);
     };
-    box.querySelector('[data-c="screen"]').onclick = () => shareScreen().catch(() => {});
-    box.querySelector('[data-c="accept"]').onclick = accept;
-    box.querySelector('[data-c="end"]').onclick = hangup;
+    q("cam").onclick = (e) => {
+      const track = call?.mic?.getVideoTracks()[0];
+      if (!track) return;
+      track.enabled = !track.enabled;
+      e.currentTarget.classList.toggle("off", !track.enabled);
+    };
+    q("flip").onclick = () => flipCamera().catch(() => {});
+    q("screen").onclick = () => shareScreen().catch(() => {});
+    q("accept").onclick = accept;
+    q("end").onclick = hangup;
+    q("end2").onclick = hangup;
+    box.addEventListener("click", (e) => { if (call?.video && call.joined && e.target.closest(".call-buttons") === null) box.classList.toggle("hide-ui"); });
     document.body.append(box);
   }
   box.classList.toggle("with-video", !!call.video);
+  box.classList.toggle("incoming", !call.joined);
   box.querySelector(".call-name").textContent = call.name;
+  box.querySelector(".call-avatar b").textContent = (call.name || "?").trim().charAt(0).toUpperCase();
   if (status) box.querySelector(".call-status").textContent = status;
-  box.querySelector('[data-c="accept"]').hidden = call.joined;
-  box.querySelector('[data-c="screen"]').hidden = !(call.video && call.mic && navigator.mediaDevices?.getDisplayMedia);
+  const q = (n) => box.querySelector(`[data-c="${n}"]`).closest(".cb");
+  q("cam").hidden = q("flip").hidden = !(call.video && call.mic);
+  q("screen").hidden = !(call.video && call.mic && navigator.mediaDevices?.getDisplayMedia && !/iPhone|iPad|Android/i.test(navigator.userAgent));
+}
+
+async function flipCamera() {
+  const c = call;
+  c.facing = c.facing === "environment" ? "user" : "environment";
+  const fresh = await navigator.mediaDevices.getUserMedia({ video: { facingMode: c.facing } });
+  const track = fresh.getVideoTracks()[0];
+  c.mic.getVideoTracks().forEach((t) => { t.stop(); c.mic.removeTrack(t); });
+  c.mic.addTrack(track);
+  c.peers.forEach((p) => p.pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track));
+  box.querySelector(".local").srcObject = c.mic;
+  box.querySelector(".local").style.transform = c.facing === "user" ? "scaleX(-1)" : "none";
 }
 
 function close(message) {
+  ring(false);
+  keepAwake(false);
   if (!call) return;
   clearInterval(call.timer);
   clearTimeout(call.timeout);
@@ -49,6 +118,7 @@ function close(message) {
   box = null;
   if (!old) return;
   if (message) old.querySelector(".call-status").textContent = message;
+  old.classList.add("ended");
   old.querySelector(".call-buttons").remove();
   setTimeout(() => old.remove(), message ? 1500 : 0);
 }
@@ -105,9 +175,12 @@ function removePeer(c, id) {
   c.peers.delete(id);
 }
 
+let ice = [{ urls: "stun:stun.l.google.com:19302" }];
+const loadIce = () => apiFetch("/api/ice").then((r) => { if (r.servers?.length) ice = r.servers; }).catch(() => {});
+
 function addPeer(c, id) {
   removePeer(c, id);
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  const pc = new RTCPeerConnection({ iceServers: ice });
   const el = document.createElement("video");
   el.className = "remote";
   el.autoplay = true;
@@ -151,15 +224,17 @@ async function localSdp(pc, description) {
 
 async function join(c) {
   c.joined = true;
+  ring(false);
+  keepAwake(true);
   show("Соединение…");
   try {
-    await media(c);
+    await Promise.all([media(c), loadIce()]);
     if (call !== c) return;
     const room = await api("join", c);
     c.id = room.call_id;
     if (call !== c) return void api("leave", c).catch(() => {});
-    show(room.peers.length ? "Соединение…" : "Вызов…");
-    if (!room.peers.length) c.timeout = setTimeout(hangup, 45000);
+    show(room.peers.length ? "Соединение…" : "Вызываем…");
+    if (!room.peers.length) c.timeout = setTimeout(() => { api("leave", c).catch(() => {}); close("Не ответили"); }, 45000);
     for (const peer of room.peers) {
       const pc = addPeer(c, peer.id);
       const sdp = await localSdp(pc, await pc.createOffer());
@@ -177,6 +252,7 @@ export async function startCall(chat, video = false) {
   if (call || !chat) return;
   if (!["direct", "group"].includes(chat.type)) throw new Error("Звонить можно в личном чате или группе");
   call = { chatId: chat.id, name: chat.title, group: chat.type === "group", video, peers: new Map() };
+  loadIce();
   await join(call);
 }
 
@@ -190,6 +266,7 @@ export async function onCallSignal(signal, myId) {
     if (signal.from === myId || call) return;
     call = { id: signal.call_id, chatId: signal.chat_id, name: signal.name, group: signal.group, video: signal.video, peers: new Map(), joined: false };
     show(signal.video ? "Входящий видеозвонок" : "Входящий звонок");
+    ring(true);
     navigator.vibrate?.([400, 200, 400]);
     call.timeout = setTimeout(() => close("Пропущенный звонок"), 45000);
     return;
