@@ -2,11 +2,16 @@ const TOKEN_KEY = "mur_token";
 let memoryToken = "";
 
 export function getToken() {
-  try { return localStorage.getItem(TOKEN_KEY) || memoryToken; } catch { return memoryToken; }
+  let saved = "";
+  try { saved = localStorage.getItem(TOKEN_KEY) || ""; } catch { /* нет доступа */ }
+  return saved || memoryToken || document.cookie.match(/(?:^|; )mur_token=([^;]+)/)?.[1] || "";
 }
 
 export function setToken(token) {
   memoryToken = token || "";
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `mur_token=${token || ""}; Path=/; Max-Age=${token ? 31536000 : 0}; SameSite=Strict${secure}`;
+  if (token) navigator.storage?.persist?.().catch(() => {});
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);

@@ -66,6 +66,7 @@ _online_counts: dict[str, int] = {}
 _bot_user_ids: set[str] = set()
 _sent: dict[tuple, str] = {}  # client_id -> id сообщения
 _fails: dict[tuple, list[float]] = {}  # неудачные входы
+_started = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def utc_now() -> str:
@@ -1066,9 +1067,18 @@ def serve_upload(filename: str):
     return resp
 
 
+def count_people() -> int:
+    with _db_lock:
+        conn = get_db()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM users WHERE is_bot = 0").fetchone()[0]
+        finally:
+            conn.close()
+
+
 @app.route("/api/health")
 def health():
-    return jsonify({"storage": "cloud" if storage.ENABLED else "local", "storage_error": storage.last_error, "status": "ok", "app": "Мур", "time": utc_now()})
+    return jsonify({"storage": "cloud" if storage.ENABLED else "local", "storage_error": storage.last_error, "started": _started, "users": count_people(), "status": "ok", "app": "Мур", "time": utc_now()})
 
 
 @app.route("/api/auth/register", methods=["POST"])

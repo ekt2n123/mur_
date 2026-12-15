@@ -201,6 +201,7 @@ function initAuthUI() {
       document.querySelectorAll("[data-auth-mode]").forEach((b) => b.classList.toggle("active", b === btn));
       $("auth-display-group").classList.toggle("hidden", state.authMode === "login");
       $("auth-submit-btn").textContent = state.authMode === "login" ? "Войти" : "Создать аккаунт";
+      $("auth-password").autocomplete = state.authMode === "login" ? "current-password" : "new-password";
       $("auth-error").textContent = "";
     });
   });

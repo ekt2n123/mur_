@@ -31,7 +31,7 @@ def put(name: str, path: Path) -> bool:
     try:
         with open(path, "rb") as f:
             res = _call("POST", f"object/{BUCKET}/{name}", data=f.read(),
-                        headers={"x-upsert": "true", "Content-Type": "application/octet-stream"})
+                        headers={"x-upsert": "true", "cache-control": "max-age=0", "Content-Type": "application/octet-stream"})
         res.raise_for_status()
         last_error = ""
         return True
@@ -45,7 +45,7 @@ def fetch(name: str, path: Path) -> bool:
     """Скачать файл. False — такого нет; другая ошибка — исключение."""
     if not ENABLED:
         return False
-    res = _call("GET", f"object/{BUCKET}/{name}")
+    res = _call("GET", f"object/{BUCKET}/{name}", params={"t": time.time_ns()}, headers={"cache-control": "no-cache"})
     if _missing(res):
         return False
     res.raise_for_status()

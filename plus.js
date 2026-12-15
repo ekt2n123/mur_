@@ -215,21 +215,11 @@ function typingEffects() {
   const input = $("composer-input");
   const still = () => document.body.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
   let idle;
-  let last = 0;
   input.addEventListener("input", () => {
     if (still() || !input.value) return;
     input.classList.add("writing");
     clearTimeout(idle);
     idle = setTimeout(() => input.classList.remove("writing"), 900);
-    if (Date.now() - last < 130) return;
-    last = Date.now();
-    const box = input.getBoundingClientRect();
-    const spark = Object.assign(document.createElement("span"), { className: "spark", textContent: ["✨", "🐾", "💫", "⭐"][Math.floor(Math.random() * 4)] });
-    spark.style.left = `${box.left + Math.min(box.width - 20, 12 + (input.value.length % 30) * 8)}px`;
-    spark.style.top = `${box.top - 6}px`;
-    document.body.append(spark);
-    spark.animate([{ transform: "translateY(0) scale(.5)", opacity: 1 }, { transform: `translate(${Math.random() * 30 - 15}px, -48px) scale(1.2)`, opacity: 0 }],
-      { duration: 700, easing: "ease-out" }).onfinish = () => spark.remove();
   });
 
   // «пузырь с точками» внизу чата, пока собеседник печатает
