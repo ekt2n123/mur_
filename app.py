@@ -30,6 +30,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
+import account
 import family
 import plus
 import storage
@@ -622,10 +623,10 @@ def serialize_chat(conn: sqlite3.Connection, chat_row: sqlite3.Row, user_id: str
     last_msg_row = conn.execute(
         """
         SELECT * FROM messages
-        WHERE chat_id = ? AND is_deleted = 0
+        WHERE chat_id = ? AND is_deleted = 0 AND id NOT IN (SELECT message_id FROM hidden WHERE user_id = ?)
         ORDER BY created_at DESC LIMIT 1
         """,
-        (chat_id,),
+        (chat_id, user_id),
     ).fetchone()
     last_message = serialize_message(conn, last_msg_row, user_id) if last_msg_row else None
 
@@ -1593,11 +1594,11 @@ def chat_messages(user, chat_id: str):
                         """
                         SELECT * FROM (
                             SELECT * FROM messages
-                            WHERE chat_id = ? AND is_deleted = 0
+                            WHERE chat_id = ? AND is_deleted = 0 AND id NOT IN (SELECT message_id FROM hidden WHERE user_id = ?)
                             ORDER BY created_at DESC LIMIT 300
                         ) ORDER BY created_at ASC
                         """,
-                        (chat_id,),
+                        (chat_id, user["id"]),
                     ).fetchall()
                 return jsonify({"messages": [serialize_message(conn, r, user["id"]) for r in rows]})
 
@@ -2019,6 +2020,7 @@ init_db()
 storage.start(DB_PATH)
 family.setup(globals())
 plus.setup(globals())
+account.setup(globals())
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

@@ -221,3 +221,7 @@ body.reduce-motion *, body.reduce-motion *::before { animation: none !important;
 @keyframes glow { 50% { box-shadow: 0 0 0 3px rgba(51,144,236,.35); } }
 @keyframes hop { 30% { transform: translateY(-6px); } }
 @keyframes breathe { 50% { transform: scale(.97); } }
+
+.auth-link { display: block; width: 100%; margin-top: 10px; padding: 8px; border: 0; background: none; color: #3390ec; cursor: pointer; font-size: 14px; }
+.more-sheet { z-index: 9800; }
+.lightbox-close { z-index: 5; }

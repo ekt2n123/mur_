@@ -5,6 +5,7 @@ import { initExtra, shrinkImage, profileSettings } from "./extra.js";
 import { messageItems, messageAction, drawerAction } from "./more.js";
 import { initPlus, unlock, readersAction, savedVoice, celebrate } from "./plus.js";
 import { sendText, flush } from "./reliable.js";
+import { initAccount, askCaption } from "./account.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -1080,6 +1081,11 @@ async function sendSticker(stickerId) {
 async function handleFileUpload(file) {
   const chat = getActiveChat();
   if (!chat || !file) return;
+  let caption = "";
+  if (/^image\//.test(file.type)) {
+    caption = await askCaption(file);
+    if (caption === null) return;
+  }
   const form = new FormData();
   form.append("file", await shrinkImage(file));
   showToast("Загрузка файла...");
@@ -1092,7 +1098,7 @@ async function handleFileUpload(file) {
       media_url: uploaded.url,
       media_name: uploaded.name,
       media_size: uploaded.size,
-      content: "",
+      content: caption,
     }),
   });
   if (!state.messages.some((m) => m.id === res.message.id)) {
@@ -1316,7 +1322,8 @@ function openMessageContextMenu(x, y, msgId) {
     <button class="context-item" data-act="forward"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5M20 9h-9a7 7 0 0 0-7 7v4"/></svg>Переслать</button>
     ${msg.content ? `<button class="context-item" data-act="copy"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>Копировать текст</button>` : ""}
     <button class="context-item" data-act="select"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Выбрать</button>
-    ${canDelete ? `<button class="context-item danger" data-act="delete"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg>Удалить</button>` : ""}
+    <button class="context-item danger" data-act="hide">Удалить у себя</button>
+    ${canDelete ? `<button class="context-item danger" data-act="delete"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg>Удалить у всех</button>` : ""}
   `;
   positionMenu(menu, x, y);
 
@@ -1333,6 +1340,12 @@ function openMessageContextMenu(x, y, msgId) {
       closeContextMenu();
       if (act.startsWith("x-")) await messageAction(act, msg, showToast);
       else if (act === "readers") await readersAction(msg, showToast);
+      else if (act === "hide") {
+        await apiFetch(`/api/messages/${msg.id}/hide`, { method: "POST" });
+        state.messages = state.messages.filter((m) => m.id !== msg.id);
+        renderMessages();
+        await loadChats();
+      }
       else if (act === "reply") setReplyTo(msg);
       else if (act === "edit") setEditing(msg);
       else if (act === "copy") {
@@ -2068,7 +2081,8 @@ function wireEvents() {
   $("info-close-btn").onclick = () => toggleInfoPanel(false);
   $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
   $("chat-video-btn").onclick = () => startCall(getActiveChat(), true).catch((err) => showToast(err.message));
-  initPlus({ getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
+  initAccount({ getMe: () => state.me, toast: showToast });
+  initPlus({ getMe: () => state.me, getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
   initExtra({
     getChat: getActiveChat,
     reply: (id) => { const msg = state.messages.find((m) => m.id === id); if (msg) setReplyTo(msg); },
