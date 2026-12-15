@@ -111,10 +111,10 @@ def setup(g: dict) -> None:
         return new_session(rows[0]["user_id"])
 
     # ---------- почта и сброс пароля ----------
-    api_key = os.environ.get("BREVO_API_KEY", "").strip()
-    sender = os.environ.get("MAIL_FROM", "").strip()
+    script = os.environ.get("MAIL_SCRIPT_URL", "").strip()  # Google Apps Script, шлёт письма с Gmail владельца
+    secret = os.environ.get("MAIL_SECRET", "").strip()
     site = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")  # из запроса адрес брать нельзя: его можно подделать
-    ready = bool(api_key and sender and site)
+    ready = bool(script.startswith("https://script.google.com/") and secret and site)
     pending: dict[str, list] = {}  # user_id -> [почта, код, до какого времени, осталось попыток]
     sent_at: dict[str, float] = {}
     query("CREATE TABLE IF NOT EXISTS emails (user_id TEXT PRIMARY KEY, email TEXT)")
@@ -122,13 +122,13 @@ def setup(g: dict) -> None:
 
     def send_mail(to, subject, text):
         try:
-            res = requests.post("https://api.brevo.com/v3/smtp/email", timeout=20, headers={"api-key": api_key}, json={
-                "sender": {"name": "Мур", "email": sender}, "to": [{"email": to}], "subject": subject, "textContent": text,
-            })
+            res = requests.post(script, timeout=30, json={"secret": secret, "to": to, "subject": subject, "text": text})
             res.raise_for_status()
+            if res.text.strip() != "ok":
+                raise ValueError(res.text[:200])
             return True
         except Exception as err:
-            print("mail:", err, getattr(getattr(err, "response", None), "text", "")[:300])
+            print("mail:", err)
             return False
 
     def too_often(key):
