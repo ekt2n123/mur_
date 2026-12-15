@@ -970,6 +970,8 @@ def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, tex
         labels = {"image": "Фотография", "file": "Файл", "voice": "Голосовое сообщение", "sticker": "Стикер", "call": "📞 Входящий звонок", "circle": "Видеосообщение"}
         title = sender_name if chat["type"] == "direct" else f"{sender_name} · {chat['title']}"
         message = {"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}
+        if msg_type == "call":
+            message = {"title": f"{sender_name} звонит", "body": "Мур · входящий звонок", "tag": "call-" + chat_id, "call": True}
         urgent = msg_type == "call" or text.startswith("🆘")
         for sub in subs:
             if not urgent and is_quiet(sub["user_id"]):
@@ -978,7 +980,7 @@ def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, tex
             try:
                 webpush(
                     json.loads(sub["data"]), payload, vapid_private_key=private,
-                    vapid_claims={"sub": "mailto:push@mur.app"}, ttl=86400, timeout=10,
+                    vapid_claims={"sub": "mailto:push@mur.app"}, ttl=40 if message.get("call") else 86400, timeout=10,
                 )
             except WebPushException as err:
                 if err.response is not None and err.response.status_code in (404, 410):
@@ -2037,6 +2039,8 @@ storage.start(DB_PATH)
 family.setup(globals())
 plus.setup(globals())
 account.setup(globals())
+import more_features
+more_features.setup(globals())
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

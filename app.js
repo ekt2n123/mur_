@@ -6,7 +6,7 @@ import { messageItems, messageAction, drawerAction } from "./more.js";
 import { initPlus, unlock, readersAction, savedVoice, celebrate } from "./plus.js";
 import { sendText, flush } from "./reliable.js";
 import { initAccount, askCaption } from "./account.js";
-import { initPolish, pinOrder, orderSheet, soundFor, soundSheet } from "./polish.js";
+import { pollUpdate, initPolish, pinOrder, orderSheet, soundFor, soundSheet } from "./polish.js";
 import { soundEngine } from "./sound.js";
 import { EMOJI_LIST, getStickerSvg, MUR_MASCOT_SVG, MUR_STICKERS, QUICK_REACTIONS } from "./stickers.js";
 
@@ -346,6 +346,7 @@ function handleRealtimeEvent(evt) {
   if (!type) return;
   if (type === "connected") return void resync().catch(console.error);
   if (type === "call") return onCallSignal(payload, state.me.id);
+  if (type === "poll") return pollUpdate(payload);
 
   if (type === "new_message") {
     if (state.activeChatId === payload.chat_id) celebrate(payload);
@@ -2090,7 +2091,7 @@ function wireEvents() {
   $("chat-call-btn").onclick = () => startCall(getActiveChat()).catch((err) => showToast(err.message));
   $("chat-video-btn").onclick = () => startCall(getActiveChat(), true).catch((err) => showToast(err.message));
   initAccount({ getMe: () => state.me, toast: showToast });
-  initPolish(() => state.me);
+  initPolish(() => state.me, getActiveChat, showToast);
   initPlus({ getChat: getActiveChat, getChats: () => state.chats, toast: showToast });
   initExtra({
     getChat: getActiveChat,

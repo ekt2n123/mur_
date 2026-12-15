@@ -48,6 +48,37 @@ def setup(g: dict) -> None:
     def blocked(chat_id):
         return bool(query("SELECT 1 FROM blocks WHERE chat_id = ?", (chat_id,)))
 
+    def log_call(chat_id, room):
+        """Запись в чате: пропущенный звонок или длительность разговора."""
+        try:
+            if room.get("logged"):
+                return
+            room["logged"] = True
+            if room.get("answered"):
+                sec = int(time.time() - room["answered"])
+                text = f"📞 Звонок · {sec // 60}:{sec % 60:02d}"
+            else:
+                text = "📞 Пропущенный звонок"
+            g["post_text"](chat_id, room["caller"], text)
+        except Exception as err:
+            print("call log:", err)
+
+    @app.route("/api/push/decline", methods=["POST"])
+    def push_decline():
+        try:
+            user_id, chat_id = g["reply_loads"]((request.get_json(silent=True) or {}).get("token"))
+        except Exception:
+            return jsonify({"error": "Ссылка устарела"}), 403
+        with _lock:
+            room = _rooms.get(chat_id)
+            direct = bool(query("SELECT 1 FROM chats WHERE id = ? AND type = 'direct'", (chat_id,)))
+            if not room or not direct or user_id in room["users"]:
+                return jsonify({"ok": True})
+            _rooms.pop(chat_id, None)
+        log_call(chat_id, room)
+        publish(members(chat_id), "call", {"type": "end", "call_id": room["id"], "chat_id": chat_id, "from": user_id})
+        return jsonify({"ok": True})
+
     def room_of(chat_id):
         room = _rooms.get(chat_id)
         if room:
@@ -104,7 +135,8 @@ def setup(g: dict) -> None:
                     call_id = str(uuid.uuid4())
                     video = bool(data.get("video"))
                     room = _rooms[chat_id] = {
-                        "id": call_id, "at": time.time(), "users": {}, "video": video,
+                        "id": call_id, "at": time.time(), "users": {}, "video": video, "answered": 0,
+                        "caller": uid,
                         "ring": {"type": "ring", "chat_id": chat_id, "call_id": call_id, "video": video,
                                  "name": title, "group": chat["type"] == "group", "from": uid},
                     }
@@ -112,6 +144,8 @@ def setup(g: dict) -> None:
                     return jsonify({"error": f"В звонке уже {MAX_IN_CALL} человека"}), 409
                 peers = [{"id": i, "name": n} for i, n in room["users"].items() if i != uid]
                 room["users"][uid] = user["display_name"]
+                if len(room["users"]) >= 2 and not room["answered"]:
+                    room["answered"] = time.time()
             publish([uid], "call", {"type": "taken", "call_id": room["id"]})
             if new:
                 publish(others, "call", room["ring"])
@@ -133,6 +167,8 @@ def setup(g: dict) -> None:
                 over = chat["type"] == "direct" or not room["users"]
                 if over:
                     _rooms.pop(chat_id, None)
+            if over:
+                log_call(chat_id, room)
             publish(ids if over else list(room["users"]), "call", {**base, "type": "end" if over else "left"})
         return jsonify({"ok": True})
 

@@ -62,6 +62,9 @@ def setup(g: dict) -> None:
             finally:
                 conn.close()
 
+    g["post_text"] = post
+    g["reply_loads"] = lambda token: signer.loads(str(token), max_age=86400)
+
     # ---------- уведомления: тихие часы и ответ ----------
     def is_quiet(user_id):
         rows = query("SELECT * FROM quiet WHERE user_id = ?", (user_id,))

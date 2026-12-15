@@ -2,6 +2,7 @@
 import { apiFetch } from "./api.js";
 import { sheet, esc } from "./more.js";
 import { soundEngine, SOUND_NAMES } from "./sound.js";
+import { startCall, checkPendingCall } from "./calls.js";
 
 const $ = (id) => document.getElementById(id);
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -98,4 +99,87 @@ function privacy(me) {
   item.after(b);
 }
 
-export function initPolish(getMe) { lightbox(); privacy(getMe); }
+/* опросы, пропущенные звонки, отложенные сообщения, тёмная тема по ночам */
+const post = (url, body) => apiFetch(url, { method: "POST", body: JSON.stringify(body) });
+const drawPoll = (row, data) => {
+  const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
+  row.querySelectorAll("[data-opt]").forEach((b) => {
+    const n = data.counts[b.dataset.opt] || 0;
+    b.classList.toggle("mine", data.mine === +b.dataset.opt);
+    b.querySelector("em").textContent = total ? `${Math.round((n * 100) / total)}% · ${n}` : "";
+    b.style.setProperty("--p", total ? (n * 100) / total + "%" : "0%");
+  });
+};
+export function pollUpdate(data) {
+  const row = document.querySelector(`.msg-row[data-msg-id="${CSS.escape(data.message_id)}"]`);
+  if (row) drawPoll(row, data);
+}
+function decorate(getChat) {
+  const scan = () => document.querySelectorAll("#messages-inner .msg-row[data-msg-id] .msg-text:not([data-done])").forEach((t) => {
+    t.dataset.done = 1;
+    const row = t.closest(".msg-row");
+    const text = t.innerText.trim();
+    if (text.startsWith("📞 Пропущенный")) {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "lb-inline", textContent: "Перезвонить" });
+      b.onclick = () => startCall(getChat()).catch((e) => alert(e.message));
+      t.after(b);
+    } else if (text.startsWith("📊 ")) {
+      const [q, ...opts] = t.innerText.trim().split("\n").map((x) => x.trim()).filter(Boolean);
+      t.innerHTML = `<b>${esc(q)}</b><div class="poll">${opts.map((o, i) => `<button type="button" class="poll-opt" data-opt="${i}"><span>${esc(o)}</span><em></em></button>`).join("")}</div>`;
+      t.querySelectorAll("[data-opt]").forEach((b) => (b.onclick = () => post(`/api/polls/${row.dataset.msgId}`, { opt: +b.dataset.opt }).then((d) => drawPoll(row, d))));
+      apiFetch(`/api/polls/${row.dataset.msgId}`).then((d) => drawPoll(row, d)).catch(() => {});
+    }
+  });
+  new MutationObserver(scan).observe($("messages-inner"), { childList: true });
+}
+const when = (h) => { const d = new Date(Date.now() + h * 3600000 - new Date().getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+function composerButtons(getChat, toast) {
+  const mk = (icon, title, fn) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn", title, textContent: icon }); b.onclick = fn; $("attach-btn").after(b); };
+  mk("⏰", "Отправить позже", () => {
+    const chat = getChat(), text = $("composer-input").value.trim();
+    if (!chat) return;
+    const body = sheet("Отправить позже", `<textarea class="field-input" rows="3" placeholder="Текст сообщения">${esc(text)}</textarea>
+      <input class="field-input" type="datetime-local" value="${when(1)}"><button class="more-btn">Запланировать</button>`);
+    body.querySelector("button").onclick = async () => {
+      const t = body.querySelector("textarea").value.trim(), at = body.querySelector("input").value;
+      if (!t || !at) return toast("Напишите текст и выберите время");
+      try {
+        await post("/api/scheduled", { chat_id: chat.id, text: t, at: new Date(at).toISOString() });
+        $("composer-input").value = "";
+        body.closest(".more-sheet").remove();
+        toast("Сообщение уйдёт в " + at.replace("T", " "));
+      } catch (e) { toast(e.message); }
+    };
+  });
+  mk("📊", "Опрос", () => {
+    const chat = getChat();
+    if (!chat) return;
+    const body = sheet("Новый опрос", `<input class="field-input" placeholder="Вопрос" maxlength="200">
+      ${[1, 2, 3, 4].map((i) => `<input class="field-input" data-o placeholder="Вариант ${i}" maxlength="80">`).join("")}<button class="more-btn">Отправить</button>`);
+    body.querySelector("button").onclick = async () => {
+      const q = body.querySelector("input").value.trim(), opts = [...body.querySelectorAll("[data-o]")].map((i) => i.value.trim()).filter(Boolean);
+      if (!q || opts.length < 2) return toast("Нужен вопрос и минимум два варианта");
+      await post(`/api/chats/${chat.id}/messages`, { msg_type: "text", content: `📊 ${q}\n${opts.join("\n")}` }).catch((e) => toast(e.message));
+      body.closest(".more-sheet").remove();
+    };
+  });
+}
+function autoDark() {
+  const item = document.querySelector('[data-drawer-action="toggle-theme"]');
+  const b = Object.assign(document.createElement("button"), { className: "drawer-item", type: "button", innerHTML: "<span></span>" });
+  const on = () => read("mur_autodark", false);
+  const apply = () => {
+    if (!on()) return;
+    const h = new Date().getHours();
+    document.documentElement.setAttribute("data-theme", h >= 21 || h < 7 ? "dark" : "light");
+  };
+  const label = () => (b.firstChild.textContent = (on() ? "✓ " : "") + "Тёмная тема по ночам");
+  b.onclick = () => { write("mur_autodark", !on()); label(); apply(); };
+  label(); apply(); setInterval(apply, 60000);
+  item.after(b);
+}
+
+export function initPolish(getMe, getChat, toast) {
+  lightbox(); privacy(getMe); decorate(getChat); composerButtons(getChat, toast); autoDark();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && getMe()) checkPendingCall(getMe().id).catch(() => {}); });
+}
