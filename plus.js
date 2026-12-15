@@ -210,7 +210,45 @@ export function celebrate(msg) {
   else if (/мяу|мур-мур/.test(text)) burst(["🐾", "🐱"], 24);
 }
 
+/* ---- анимация, когда пишешь ты и когда пишут тебе ---- */
+function typingEffects() {
+  const input = $("composer-input");
+  const still = () => document.body.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let idle;
+  let last = 0;
+  input.addEventListener("input", () => {
+    if (still() || !input.value) return;
+    input.classList.add("writing");
+    clearTimeout(idle);
+    idle = setTimeout(() => input.classList.remove("writing"), 900);
+    if (Date.now() - last < 130) return;
+    last = Date.now();
+    const box = input.getBoundingClientRect();
+    const spark = Object.assign(document.createElement("span"), { className: "spark", textContent: ["✨", "🐾", "💫", "⭐"][Math.floor(Math.random() * 4)] });
+    spark.style.left = `${box.left + Math.min(box.width - 20, 12 + (input.value.length % 30) * 8)}px`;
+    spark.style.top = `${box.top - 6}px`;
+    document.body.append(spark);
+    spark.animate([{ transform: "translateY(0) scale(.5)", opacity: 1 }, { transform: `translate(${Math.random() * 30 - 15}px, -48px) scale(1.2)`, opacity: 0 }],
+      { duration: 700, easing: "ease-out" }).onfinish = () => spark.remove();
+  });
+
+  // «пузырь с точками» внизу чата, пока собеседник печатает
+  const status = document.querySelector(".chat-header-status");
+  if (!status) return;
+  const bubble = Object.assign(document.createElement("div"), { className: "typing-bubble", innerHTML: "<i></i><i></i><i></i>" });
+  bubble.hidden = true;
+  $("messages-scroll").append(bubble);
+  new MutationObserver(() => {
+    const typing = !!status.querySelector(".typing-dots");
+    if (typing === !bubble.hidden) return;
+    bubble.hidden = !typing;
+    const scroll = $("messages-scroll");
+    if (typing && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 150) scroll.scrollTop = scroll.scrollHeight;
+  }).observe(status, { childList: true, subtree: true });
+}
+
 export function initPlus({ getChat, getChats, toast }) {
+  typingEffects();
   chips();
   new MutationObserver(filterList).observe($("chat-list"), { childList: true });
   const button = Object.assign(document.createElement("button"), { className: "icon-btn", title: "Ещё", textContent: "⋯" });

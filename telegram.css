@@ -210,3 +210,15 @@ html.big .icon-btn svg { width: 28px; height: 28px; }
 #chat-list .chat-item { animation: rise .3s ease; }
 body.reduce-motion *, body.reduce-motion *::before { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .msg-row.anim-new, .more-card, .call-screen, .call-name, .call-buttons .green, .more-btn.red, #chat-list .chat-item { animation: none !important; } }
+
+.composer-input.writing { animation: glow 1s ease-in-out infinite; border-radius: 14px; }
+.spark { position: fixed; z-index: 11000; pointer-events: none; font-size: 16px; }
+.typing-bubble { display: inline-flex; gap: 5px; margin: 4px 16px 10px; padding: 12px 16px; border-radius: 18px 18px 18px 4px; background: rgba(127,140,160,.22); animation: spring .35s ease; }
+.typing-bubble[hidden] { display: none; }
+.typing-bubble i { width: 8px; height: 8px; border-radius: 50%; background: #3390ec; animation: hop 1s ease-in-out infinite; }
+.typing-bubble i:nth-child(2) { animation-delay: .15s; }
+.typing-bubble i:nth-child(3) { animation-delay: .3s; }
+#auth-submit-btn.loading { opacity: .75; animation: breathe 1s ease-in-out infinite; }
+@keyframes glow { 50% { box-shadow: 0 0 0 3px rgba(51,144,236,.35); } }
+@keyframes hop { 30% { transform: translateY(-6px); } }
+@keyframes breathe { 50% { transform: scale(.97); } }

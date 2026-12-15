@@ -18,11 +18,22 @@ export async function apiFetch(url, options = {}) {
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  // пока сервер просыпается или обновляется, повторяем запрос сами
+  const safe = !options.method || options.method === "GET" || url.startsWith("/api/auth/");
+  const waits = safe ? [1000, 2000, 4000, 8000, 12000, 15000, 20000] : [];
   let res;
-  try {
-    res = await fetch(url, { ...options, headers });
-  } catch {
-    throw new Error("Нет связи с сервером");
+  for (let i = 0; ; i++) {
+    try {
+      res = await fetch(url, { ...options, headers });
+    } catch {
+      res = null;
+    }
+    if (res && ![502, 503, 504].includes(res.status)) break;
+    if (i >= waits.length) {
+      throw Object.assign(new Error("Нет связи с сервером. Проверьте интернет и попробуйте ещё раз"), res ? { status: res.status } : {});
+    }
+    options.onWait?.();
+    await new Promise((done) => setTimeout(done, waits[i]));
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `Ошибка ${res.status}`), { status: res.status });

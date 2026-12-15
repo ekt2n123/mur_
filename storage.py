@@ -59,10 +59,18 @@ def restore(db_path: Path) -> None:
     """При запуске. Если облако недоступно, падаем: пустая база не должна затереть копию."""
     if not ENABLED:
         return
-    res = _call("POST", "bucket", json={"id": BUCKET, "name": BUCKET, "public": False})
-    if not res.ok and "exist" not in res.text.lower():
-        res.raise_for_status()
-    fetch("db/mur.db", db_path)
+    for attempt in range(6):
+        try:
+            res = _call("POST", "bucket", json={"id": BUCKET, "name": BUCKET, "public": False})
+            if not res.ok and "exist" not in res.text.lower():
+                res.raise_for_status()
+            fetch("db/mur.db", db_path)
+            return
+        except requests.RequestException as err:
+            print("storage restore:", err)
+            if attempt == 5:
+                raise
+            time.sleep(2 ** attempt)
 
 
 def start(db_path: Path) -> None:

@@ -207,6 +207,8 @@ function initAuthUI() {
 
   $("auth-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const button = $("auth-submit-btn");
+    if (button.disabled) return; // второе нажатие не нужно
     $("auth-error").textContent = "";
     const username = $("auth-username").value.trim();
     const password = $("auth-password").value;
@@ -214,15 +216,28 @@ function initAuthUI() {
 
     try {
       const endpoint = state.authMode === "login" ? "/api/auth/login" : "/api/auth/register";
-      const data = await apiFetch(endpoint, {
+      button.disabled = true;
+      button.classList.add("loading");
+      let waited = false;
+      const options = {
         method: "POST",
         body: JSON.stringify({ username, password, display_name }),
+        onWait: () => { waited = true; $("auth-error").textContent = "Сервер просыпается, подождите до минуты…"; },
+      };
+      // если ответ потерялся, аккаунт мог уже создаться — тогда просто входим
+      const data = await apiFetch(endpoint, options).catch((err) => {
+        if (err.status === 409 && waited) return apiFetch("/api/auth/login", options);
+        throw err;
       });
+      $("auth-error").textContent = "";
       setToken(data.token);
       state.me = data.user;
       await enterApp();
     } catch (err) {
       $("auth-error").textContent = err.message;
+    } finally {
+      button.disabled = false;
+      button.classList.remove("loading");
     }
   });
 
