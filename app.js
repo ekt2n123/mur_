@@ -318,6 +318,29 @@ function connectStream() {
   state.stream.connect();
 }
 
+// Safari moves the visual viewport when the keyboard opens.
+if (window.visualViewport) {
+  const viewport = window.visualViewport;
+  const root = document.documentElement;
+  let frame;
+  function fitChat() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (viewport.scale !== 1) return;
+      const list = document.getElementById("messages-scroll");
+      const atEnd = list && list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+      root.style.setProperty("--visible-height", viewport.height + "px");
+      root.style.setProperty("--visible-top", viewport.offsetTop + "px");
+      root.classList.toggle("keyboard-up", innerHeight - viewport.height > 100);
+      if (atEnd) list.scrollTop = list.scrollHeight;
+    });
+  }
+  viewport.addEventListener("resize", fitChat);
+  viewport.addEventListener("scroll", fitChat);
+  addEventListener("pageshow", fitChat);
+  fitChat();
+}
+
 // ---------------- REALTIME SSE ---------------- #
 // после обрыва связи или возвращения в приложение догоняем пропущенное
 async function resync() {
@@ -330,21 +353,32 @@ async function resync() {
   if (state.activeChatId !== chatId) return;
   const last = (list) => JSON.stringify(list.map((m) => [m.id, m.content, m.reactions]));
   if (last(data.messages) === last(state.messages)) return;
+  const list = $("messages-scroll");
+  const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const top = list.scrollTop;
   state.messages = data.messages;
   renderMessages();
-  scrollToBottom();
+  if (pinned) scrollToBottom(true);
+  else list.scrollTop = top;
 }
 addEventListener("online", () => resync().catch(console.error));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !state.me) return;
   connectStream(); // iPhone обрывает соединение в фоне
+  checkPendingCall(state.me.id).catch(console.error);
+});
+navigator.serviceWorker?.addEventListener("message", e => {
+  if (e.data?.type === "check-call" && state.me) checkPendingCall(state.me.id).catch(console.error);
 });
 setInterval(() => state.me && flush(state.me.id, showToast), 15000);
 
 function handleRealtimeEvent(evt) {
   const { type, payload } = evt || {};
   if (!type) return;
-  if (type === "connected") return void resync().catch(console.error);
+  if (type === "connected") {
+    if (state.me) checkPendingCall(state.me.id).catch(console.error);
+    return void resync().catch(console.error);
+  }
   if (type === "call") return onCallSignal(payload, state.me.id);
   if (type === "poll") return pollUpdate(payload);
 
@@ -666,6 +700,10 @@ async function openChat(chatId) {
     }
   }
 
+  if (state.activeChatId !== chatId) {
+    state.messages = [];
+    $("messages-inner").replaceChildren();
+  }
   state.activeChatId = chatId;
   state.replyTo = null;
   state.editingMsg = null;
@@ -680,7 +718,7 @@ async function openChat(chatId) {
   $("active-chat-view").classList.remove("hidden");
   $("app-shell").classList.add("mobile-chat-open");
 
-  $("composer-input").value = chat.draft || "";
+  if (!prev || prev.id !== chatId) $("composer-input").value = chat.draft || "";
   autoGrowComposer();
   updateSendOrMicIcon();
 
@@ -693,6 +731,7 @@ async function openChat(chatId) {
   renderChatList();
 
   const data = await apiFetch(`/api/chats/${chatId}/messages`);
+  if (state.activeChatId !== chatId) return;
   state.messages = data.messages || [];
   renderMessages();
   scrollToBottom(true);
@@ -710,6 +749,8 @@ function renderChatHeader() {
   if (!chat) return;
   $("chat-header-avatar").outerHTML = renderAvatarHtml(chat, "sm").replace('<div class="avatar', '<div id="chat-header-avatar" class="avatar');
   $("chat-header-title").textContent = chat.title;
+  const callable = chat.type === "group" || (chat.type === "direct" && !chat.peer?.id?.startsWith("bot-"));
+  $("chat-call-btn").hidden = $("chat-video-btn").hidden = !callable;
 
   const statusEl = $("chat-header-status");
   const typing = getChatTypingNames(chat.id);
@@ -760,10 +801,17 @@ function renderMessages({ animateLastId = null } = {}) {
   const chat = getActiveChat();
   if (!chat) return;
 
+  // Only the last two rows can change grouping on append. Keep older media playing.
+  const messages = state.messages;
+  const append = animateLastId && messages.length >= 3 &&
+    messages.at(-1).id === animateLastId &&
+    inner.lastElementChild?.dataset.msgId === messages.at(-2).id;
+  const start = append ? messages.length - 2 : 0;
   let html = "";
-  let prevDate = "";
+  let prevDate = start ? formatDateLabel(messages[start - 1].created_at) : "";
 
-  state.messages.forEach((m, idx) => {
+  messages.slice(start).forEach((m, offset) => {
+    const idx = start + offset;
     const dLabel = formatDateLabel(m.created_at);
     if (dLabel !== prevDate) {
       html += `<div class="date-divider">${esc(dLabel)}</div>`;
@@ -878,10 +926,18 @@ function renderMessages({ animateLastId = null } = {}) {
     `;
   });
 
-  inner.innerHTML = html;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const rows = template.content;
+  if (append) {
+    const last = inner.lastElementChild;
+    const divider = last.previousElementSibling;
+    if (divider?.classList.contains("date-divider")) divider.remove();
+    last.remove();
+  } else inner.replaceChildren();
 
   // Bind message interactions
-  inner.querySelectorAll(".msg-row[data-msg-id]").forEach((row) => {
+  rows.querySelectorAll(".msg-row[data-msg-id]").forEach((row) => {
     const mid = row.dataset.msgId;
     row.addEventListener("click", (e) => {
       if (state.selectionMode) {
@@ -901,14 +957,14 @@ function renderMessages({ animateLastId = null } = {}) {
     });
   });
 
-  inner.querySelectorAll("[data-jump-msg]").forEach((el) => {
+  rows.querySelectorAll("[data-jump-msg]").forEach((el) => {
     el.addEventListener("click", (e) => {
       e.stopPropagation();
       jumpToMessage(el.dataset.jumpMsg);
     });
   });
 
-  inner.querySelectorAll("[data-lightbox-src]").forEach((img) => {
+  rows.querySelectorAll("[data-lightbox-src]").forEach((img) => {
     img.addEventListener("click", (e) => {
       e.stopPropagation();
       $("lightbox-img").src = img.dataset.lightboxSrc;
@@ -916,21 +972,21 @@ function renderMessages({ animateLastId = null } = {}) {
     });
   });
 
-  inner.querySelectorAll("[data-react-msg]").forEach((btn) => {
+  rows.querySelectorAll("[data-react-msg]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleReaction(btn.dataset.reactMsg, btn.dataset.reactEmoji, btn);
     });
   });
 
-  inner.querySelectorAll("[data-voice-play]").forEach((btn) => {
+  rows.querySelectorAll("[data-voice-play]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       togglePlayVoice(btn.dataset.voicePlay);
     });
   });
 
-  inner.querySelectorAll("[data-voice-speed]").forEach((btn) => {
+  rows.querySelectorAll("[data-voice-speed]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const speeds = [1, 1.5, 2];
@@ -939,6 +995,7 @@ function renderMessages({ animateLastId = null } = {}) {
       inner.querySelectorAll("[data-voice-speed]").forEach((b) => (b.textContent = `${state.voiceSpeed}x`));
     });
   });
+  inner.append(rows);
 }
 
 function scrollToBottom(instant = false) {
@@ -969,8 +1026,11 @@ function jumpToMessage(msgId) {
 // ---------------- COMPOSER & SENDING ---------------- #
 function autoGrowComposer() {
   const inp = $("composer-input");
+  const list = $("messages-scroll");
+  const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
   inp.style.height = "auto";
-  inp.style.height = `${Math.min(150, inp.scrollHeight)}px`;
+  inp.style.height = inp.scrollHeight + "px";
+  if (pinned) list.scrollTop = list.scrollHeight;
 }
 
 function updateSendOrMicIcon() {
@@ -1104,7 +1164,7 @@ async function handleFileUpload(file) {
       content: caption,
     }),
   });
-  if (!state.messages.some((m) => m.id === res.message.id)) {
+  if (state.activeChatId === chat.id && !state.messages.some((m) => m.id === res.message.id)) {
     state.messages.push(res.message);
     renderMessages({ animateLastId: res.message.id });
     scrollToBottom();
@@ -2082,6 +2142,9 @@ function wireEvents() {
   // Mobile back button
   $("mobile-back-btn").onclick = () => {
     $("app-shell").classList.remove("mobile-chat-open");
+    $("composer-input").blur();
+    attachments(false);
+    $("emoji-popover").classList.add("hidden");
   };
 
   // Header actions
@@ -2155,7 +2218,8 @@ function wireEvents() {
   });
 
   $("composer-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey && (!matchMedia("(pointer: coarse)").matches || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       sendCurrentMessage();
     } else if (e.key === "Escape" && (state.replyTo || state.editingMsg)) {
@@ -2174,6 +2238,10 @@ function wireEvents() {
     updateComposerContext();
   };
 
+  // Keep the software keyboard open when sending consecutive messages.
+  $("send-or-mic-btn").addEventListener("mousedown", e => {
+    if (document.activeElement === $("composer-input")) e.preventDefault();
+  });
   $("send-or-mic-btn").onclick = () => {
     const hasText = $("composer-input").value.trim().length > 0 || state.editingMsg;
     if (hasText) sendCurrentMessage();
@@ -2184,11 +2252,48 @@ function wireEvents() {
   $("voice-send-btn").onclick = () => finishVoiceRecording(true);
 
   // File attach & drag-drop
-  $("attach-btn").onclick = () => $("file-input").click();
-  $("file-input").addEventListener("change", (e) => {
+  const clip = $("attach-btn");
+  const panel = $("attach-panel");
+  function attachments(open) {
+    panel.hidden = !open;
+    clip.setAttribute("aria-expanded", String(open));
+    if (open) {
+      $("emoji-popover").classList.add("hidden");
+      if (document.activeElement === $("composer-input")) document.activeElement.blur();
+      panel.scrollTop = 0;
+    }
+  }
+  clip.onclick = (event) => {
+    attachments(panel.hidden);
+    if (!panel.hidden && event.detail === 0) panel.querySelector("button").focus();
+  };
+  panel.addEventListener("click", e => {
+    if (e.target.closest("button")) attachments(false);
+  }, true);
+  document.addEventListener("pointerdown", e => {
+    if (!panel.hidden && !clip.contains(e.target) && !panel.contains(e.target)) attachments(false);
+  }, true);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !panel.hidden) {
+      attachments(false);
+      clip.focus();
+    }
+  });
+  document.addEventListener("focusin", e => {
+    if (!panel.hidden && e.target !== clip && !panel.contains(e.target)) attachments(false);
+  });
+  $("media-btn").onclick = () => $("media-input").click();
+  $("document-btn").onclick = () => $("file-input").click();
+  for (const picker of [$("file-input"), $("media-input")]) picker.addEventListener("change", (e) => {
     const files = [...e.target.files];
     e.target.value = "";
-    (async () => { for (const f of files) await handleFileUpload(f); })().catch((err) => showToast(err.message));
+    const chatId = state.activeChatId;
+    (async () => {
+      for (const f of files) {
+        if (state.activeChatId !== chatId) break;
+        await handleFileUpload(f);
+      }
+    })().catch((err) => showToast(err.message));
   });
 
   $("composer-input").addEventListener("paste", (e) => {
@@ -2209,6 +2314,7 @@ function wireEvents() {
   // Emoji & Sticker popover
   $("emoji-toggle-btn").onclick = (e) => {
     e.stopPropagation();
+    attachments(false);
     const pop = $("emoji-popover");
     const open = pop.classList.contains("hidden");
     if (open) {
