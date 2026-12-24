@@ -66,13 +66,14 @@ def setup(g: dict) -> None:
     @app.route("/api/push/decline", methods=["POST"])
     def push_decline():
         try:
-            user_id, chat_id = g["reply_loads"]((request.get_json(silent=True) or {}).get("token"))
+            data = request.get_json(silent=True) or {}
+            user_id, chat_id = g["reply_loads"](data.get("token"))
         except Exception:
             return jsonify({"error": "Ссылка устарела"}), 403
         with _lock:
             room = _rooms.get(chat_id)
             direct = bool(query("SELECT 1 FROM chats WHERE id = ? AND type = 'direct'", (chat_id,)))
-            if not room or not direct or user_id in room["users"]:
+            if not room or data.get("call_id") != room["id"] or not direct or user_id in room["users"]:
                 return jsonify({"ok": True})
             _rooms.pop(chat_id, None)
         log_call(chat_id, room)
@@ -92,7 +93,6 @@ def setup(g: dict) -> None:
     @app.route("/api/ice")
     @require_auth
     def ice(user):
-        import os
         servers = [{"urls": "stun:stun.l.google.com:19302"}]
         urls = [u.strip() for u in os.environ.get("TURN_URLS", "").split(",") if u.strip()]
         if urls:
@@ -100,7 +100,9 @@ def setup(g: dict) -> None:
         else:  # общий бесплатный ретранслятор, чтобы звонок шёл через мобильный интернет
             servers.append({"urls": ["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443", "turn:openrelay.metered.ca:443?transport=tcp"],
                             "username": "openrelayproject", "credential": "openrelayproject"})
-        return jsonify({"servers": servers})
+        response = jsonify({"servers": servers})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.route("/api/calls", methods=["GET", "POST"])
     @require_auth
@@ -108,7 +110,9 @@ def setup(g: dict) -> None:
         uid = user["id"]
         if request.method == "GET":
             for chat_id in list(_rooms):
-                room, chat = room_of(chat_id), my_chat(user, chat_id)
+                with _lock:
+                    room = room_of(chat_id)
+                chat = my_chat(user, chat_id)
                 if room and chat and uid not in room["users"]:
                     return jsonify({"call": room["ring"]})
             return jsonify({"call": None})
@@ -129,6 +133,8 @@ def setup(g: dict) -> None:
                     return jsonify({"error": "Боту позвонить нельзя"}), 400
             with _lock:
                 room = room_of(chat_id)
+                if data.get("call_id") and (not room or room["id"] != data["call_id"]):
+                    return jsonify({"error": "Звонок уже завершён"}), 409
                 new = room is None
                 if new:
                     title = user["display_name"] if chat["type"] == "direct" else chat["title"]
@@ -136,7 +142,7 @@ def setup(g: dict) -> None:
                     video = bool(data.get("video"))
                     room = _rooms[chat_id] = {
                         "id": call_id, "at": time.time(), "users": {}, "video": video, "answered": 0,
-                        "caller": uid,
+                        "caller": uid, "signals": {}, "sequence": 0,
                         "ring": {"type": "ring", "chat_id": chat_id, "call_id": call_id, "video": video,
                                  "name": title, "group": chat["type"] == "group", "from": uid},
                     }
@@ -149,20 +155,42 @@ def setup(g: dict) -> None:
             publish([uid], "call", {"type": "taken", "call_id": room["id"]})
             if new:
                 publish(others, "call", room["ring"])
-                send_push(chat_id, uid, user["display_name"], "call", "")
+                send_push(chat_id, uid, user["display_name"], "call", "", call_id=room["id"])
             return jsonify({"call_id": room["id"], "video": room["video"], "peers": peers})
 
-        room = room_of(chat_id)
+        with _lock:
+            room = room_of(chat_id)
+            if action == "sync":
+                if not room or room["id"] != data.get("call_id") or uid not in room["users"]:
+                    return jsonify({"ended": True})
+                # Keep only the latest offer/answer per pair, briefly, for interrupted SSE.
+                now = time.time()
+                room["signals"] = {pair: entry for pair, entry in room["signals"].items()
+                                   if now - entry[0] < 45}
+                signals = [entry[1] for (_, target), entry in room["signals"].items() if target == uid]
+                return jsonify({"signals": signals, "peers": list(room["users"])})
         if not room or room["id"] != data.get("call_id"):
+            if action == "signal":
+                return jsonify({"error": "Звонок уже завершён"}), 409
             return jsonify({"ok": True})
         base = {"call_id": room["id"], "chat_id": chat_id, "from": uid, "name": user["display_name"]}
         if action == "signal":
             kind, to = data.get("kind"), data.get("to")
-            if kind not in ("offer", "answer") or uid not in room["users"] or to not in room["users"]:
+            if kind not in ("offer", "answer") or not isinstance(to, str) or to == uid:
                 return jsonify({"error": "Неизвестный сигнал"}), 400
-            publish([to], "call", {**base, "type": kind, "sdp": str(data.get("sdp") or "")[:40000]})
+            with _lock:
+                if _rooms.get(chat_id) is not room or uid not in room["users"] or to not in room["users"]:
+                    return jsonify({"error": "Звонок уже завершён"}), 409
+                room["sequence"] += 1
+                event = {**base, "type": kind, "sdp": str(data.get("sdp") or "")[:40000],
+                         "seq": room["sequence"]}
+                room["signals"][uid, to] = (time.time(), event)
+            publish([to], "call", event)
         elif action == "leave":
             with _lock:
+                if _rooms.get(chat_id) is not room:
+                    return jsonify({"ok": True})
+                room["signals"] = {pair: v for pair, v in room["signals"].items() if uid not in pair}
                 room["users"].pop(uid, None)
                 over = chat["type"] == "direct" or not room["users"]
                 if over:

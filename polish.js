@@ -2,7 +2,7 @@
 import { apiFetch } from "./api.js";
 import { sheet, esc } from "./more.js";
 import { soundEngine, SOUND_NAMES } from "./sound.js";
-import { startCall, checkPendingCall } from "./calls.js";
+import { startCall } from "./calls.js";
 
 const $ = (id) => document.getElementById(id);
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -134,8 +134,7 @@ function decorate(getChat) {
 }
 const when = (h) => { const d = new Date(Date.now() + h * 3600000 - new Date().getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
 function composerButtons(getChat, toast) {
-  const mk = (icon, title, fn) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn", title, textContent: icon }); b.onclick = fn; $("attach-btn").after(b); };
-  mk("⏰", "Отправить позже", () => {
+  $("schedule-btn").onclick = () => {
     const chat = getChat(), text = $("composer-input").value.trim();
     if (!chat) return;
     const body = sheet("Отправить позже", `<textarea class="field-input" rows="3" placeholder="Текст сообщения">${esc(text)}</textarea>
@@ -145,13 +144,17 @@ function composerButtons(getChat, toast) {
       if (!t || !at) return toast("Напишите текст и выберите время");
       try {
         await post("/api/scheduled", { chat_id: chat.id, text: t, at: new Date(at).toISOString() });
-        $("composer-input").value = "";
+        const input = $("composer-input");
+        if (getChat()?.id === chat.id && input.value.trim() === text) {
+          input.value = "";
+          input.dispatchEvent(new Event("input"));
+        }
         body.closest(".more-sheet").remove();
         toast("Сообщение уйдёт в " + at.replace("T", " "));
       } catch (e) { toast(e.message); }
     };
-  });
-  mk("📊", "Опрос", () => {
+  };
+  $("poll-btn").onclick = () => {
     const chat = getChat();
     if (!chat) return;
     const body = sheet("Новый опрос", `<input class="field-input" placeholder="Вопрос" maxlength="200">
@@ -162,7 +165,7 @@ function composerButtons(getChat, toast) {
       await post(`/api/chats/${chat.id}/messages`, { msg_type: "text", content: `📊 ${q}\n${opts.join("\n")}` }).catch((e) => toast(e.message));
       body.closest(".more-sheet").remove();
     };
-  });
+  };
 }
 function autoDark() {
   const item = document.querySelector('[data-drawer-action="toggle-theme"]');
@@ -181,5 +184,4 @@ function autoDark() {
 
 export function initPolish(getMe, getChat, toast) {
   lightbox(); privacy(getMe); decorate(getChat); composerButtons(getChat, toast); autoDark();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && getMe()) checkPendingCall(getMe().id).catch(() => {}); });
 }

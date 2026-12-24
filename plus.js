@@ -133,12 +133,16 @@ function dateSheet(chat, toast) {
 async function chatMenu(chat, toast) {
   const locks = read("mur_locks");
   const body = sheet(chat.title, `<p data-peer></p>
+    <button class="more-btn mobile-action" data-m="search">Поиск в чате</button>
+    <button class="more-btn mobile-action" data-m="info">Информация о чате</button>
     <button class="more-btn" data-m="date">Найти по дате</button>
     <button class="more-btn" data-m="goals">Копилка</button>
     <button class="more-btn" data-m="lock">${locks[chat.id] ? "Снять пароль с чата" : "Пароль на чат"}</button>
     <button class="more-btn" data-m="weather">Показывать мою погоду собеседникам</button>
     ${chat.type === "direct" ? `<button class="more-btn red" data-m="block">Заблокировать / разблокировать</button>` : ""}`);
   const actions = {
+    search: () => { body.closest(".more-sheet").remove(); $("chat-search-toggle").click(); },
+    info: () => { body.closest(".more-sheet").remove(); $("chat-info-toggle").click(); },
     date: () => dateSheet(chat, toast),
     goals: () => goalsSheet(chat, toast),
     lock: async () => {
@@ -212,16 +216,6 @@ export function celebrate(msg) {
 
 /* ---- анимация, когда пишешь ты и когда пишут тебе ---- */
 function typingEffects() {
-  const input = $("composer-input");
-  const still = () => document.body.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let idle;
-  input.addEventListener("input", () => {
-    if (still() || !input.value) return;
-    input.classList.add("writing");
-    clearTimeout(idle);
-    idle = setTimeout(() => input.classList.remove("writing"), 900);
-  });
-
   // «пузырь с точками» внизу чата, пока собеседник печатает
   const status = document.querySelector(".chat-header-status");
   if (!status) return;
@@ -242,7 +236,9 @@ export function initPlus({ getChat, getChats, toast }) {
   chips();
   new MutationObserver(filterList).observe($("chat-list"), { childList: true });
   const button = Object.assign(document.createElement("button"), { className: "icon-btn", title: "Ещё", textContent: "⋯" });
-  button.style.fontSize = "22px";
+  button.id = "chat-more-btn";
+  button.setAttribute("aria-label", "Ещё");
+  button.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor"><circle cx="4" cy="11" r="1.8"/><circle cx="11" cy="11" r="1.8"/><circle cx="18" cy="11" r="1.8"/></svg>';
   $("block-btn").hidden = true;
   $("block-btn").after(button);
   button.onclick = () => getChat() && chatMenu(getChat(), toast);

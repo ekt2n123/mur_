@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Мур — быстрый и уютный мессенджер</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%236C8CFF'/%3E%3Cstop offset='1' stop-color='%239B6BFF'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12 30 L8 10 L26 20 Z M52 30 L56 10 L38 20 Z' fill='url(%23g)'/%3E%3Cellipse cx='32' cy='36' rx='22' ry='19' fill='url(%23g)'/%3E%3Ccircle cx='24' cy='34' r='2.8' fill='%23121622'/%3E%3Ccircle cx='40' cy='34' r='2.8' fill='%23121622'/%3E%3Cpath d='M28 42 Q32 46 36 42' stroke='%23121622' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/css/themes.css" />
@@ -157,7 +157,7 @@
             </button>
             <button id="block-btn" class="icon-btn" title="Заблокировать"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></svg></button>
             <button id="chat-video-btn" class="icon-btn" title="Видеозвонок"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12v12H3zM15 10l6-3v10l-6-3"/></svg></button>
-            <button id="chat-call-btn" class="icon-btn" title="Мур-Звонок">
+            <button id="chat-call-btn" class="icon-btn" title="Аудиозвонок" aria-label="Аудиозвонок">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.4 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.6 1.9z"/></svg>
             </button>
             <button id="chat-info-toggle" class="icon-btn" title="Информация о чате">
@@ -219,17 +219,24 @@
 
             <div id="composer-row" class="composer-row">
               <input id="file-input" type="file" class="hidden" multiple />
-              <button id="circle-btn" class="icon-btn" title="Видеокружок"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg></button>
-              <button id="attach-btn" class="icon-btn" title="Прикрепить фото или файл">
-                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
+              <input id="media-input" type="file" class="hidden" accept="image/*,video/*" multiple />
+              <button id="attach-btn" class="icon-btn" title="Вложения" aria-label="Вложения" aria-expanded="false" aria-controls="attach-panel">
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.3 10.1 12 19.4a6.1 6.1 0 0 1-8.6-8.6L12 2.2a4.1 4.1 0 1 1 5.8 5.8l-8.6 8.6a2.1 2.1 0 0 1-3-3L14 5.8"/></svg>
               </button>
-              <textarea id="composer-input" class="composer-input" rows="1" placeholder="Написать сообщение..."></textarea>
+              <div id="attach-panel" role="group" aria-label="Вложения" hidden>
+                <button type="button" id="media-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Фото или видео</button>
+                <button type="button" id="document-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2ZM13 3v6h6M9 13h6m-6 4h4"/></svg>Файл</button>
+                <button type="button" id="circle-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><rect x="6.5" y="9" width="7" height="6" rx="1.5"/><path d="m13.5 11 4-2v6l-4-2"/></svg>Видеокружок</button>
+                <button type="button" id="poll-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-6m7 6V4m7 16V9" stroke-width="3.3"/></svg>Опрос</button>
+                <button type="button" id="schedule-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Отправить позже</button>
+              </div>
+              <textarea id="composer-input" class="composer-input" rows="1" aria-label="Сообщение" placeholder="Сообщение"></textarea>
               <button id="emoji-toggle-btn" class="icon-btn" title="Эмодзи и стикеры Мур">
                 <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.5 2.3 2.2 3.5 2.2s2.5-.7 3.5-2.2"/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="15" cy="10" r="1" fill="currentColor"/></svg>
               </button>
               <button id="send-or-mic-btn" class="send-btn mic-mode" title="Голосовое сообщение">
                 <svg id="mic-icon" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
-                <svg id="send-icon" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 5l7 7-7 7"/></svg>
+                <svg id="send-icon" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4"/><path d="M5 11l7-7 7 7"/></svg>
               </button>
             </div>
 

@@ -7,7 +7,7 @@ self.addEventListener("push", (event) => {
     if (data.call) {
       return self.registration.showNotification(data.title, {
         body: data.body, tag: data.tag, renotify: true, requireInteraction: true, vibrate: [400, 200, 400, 200, 400],
-        icon: "/static/icon-192.png", data: { call: true, reply: data.reply },
+        icon: "/static/icon-192.png", data: { call: true, reply: data.reply, call_id: data.call_id },
         actions: [{ action: "answer", title: "Ответить" }, { action: "decline", title: "Отклонить" }],
       });
     }
@@ -23,7 +23,7 @@ self.addEventListener("notificationclick", (event) => {
   if (event.action === "decline" && event.notification.data?.call) {
     return event.waitUntil(fetch("/api/push/decline", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: event.notification.data.reply }),
+      body: JSON.stringify({ token: event.notification.data.reply, call_id: event.notification.data.call_id }),
     }));
   }
   if (event.action === "reply" && event.reply) {
@@ -34,6 +34,8 @@ self.addEventListener("notificationclick", (event) => {
   }
   event.waitUntil((async () => {
     const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    return open ? open.focus() : self.clients.openWindow("/");
+    if (!open) return self.clients.openWindow("/");
+    await open.focus();
+    if (event.notification.data?.call) open.postMessage({ type: "check-call" });
   })());
 });

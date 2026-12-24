@@ -948,7 +948,7 @@ def vapid_keys(conn: sqlite3.Connection) -> tuple[str, str]:
     return private, public
 
 
-def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, text: str) -> None:
+def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, text: str, call_id=None) -> None:
     def run():
         with _db_lock:
             conn = get_db()
@@ -971,7 +971,7 @@ def send_push(chat_id: str, sender_id: str, sender_name: str, msg_type: str, tex
         title = sender_name if chat["type"] == "direct" else f"{sender_name} · {chat['title']}"
         message = {"title": title, "body": labels.get(msg_type, text[:140]), "tag": chat_id}
         if msg_type == "call":
-            message = {"title": f"{sender_name} звонит", "body": "Мур · входящий звонок", "tag": "call-" + chat_id, "call": True}
+            message = {"title": f"{sender_name} звонит", "body": "Мур · входящий звонок", "tag": "call-" + chat_id, "call": True, "call_id": call_id}
         urgent = msg_type == "call" or text.startswith("🆘")
         for sub in subs:
             if not urgent and is_quiet(sub["user_id"]):
