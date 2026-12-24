@@ -57,7 +57,7 @@ function show(status) {
   if (!box) {
     box = document.createElement("div");
     box.className = "call-screen";
-    box.innerHTML = `<div class="call-grid"></div><video class="local" autoplay muted playsinline></video>
+    box.innerHTML = `<button class="call-mini" aria-label="Свернуть звонок">⌄</button><small class="call-quality"></small><div class="call-grid"></div><video class="local" autoplay muted playsinline></video>
       <div class="call-center"><div class="call-avatar"><i></i><i></i><b></b></div>
       <div class="call-name"></div><div class="call-status"></div></div>
       <div class="call-buttons">
@@ -65,33 +65,59 @@ function show(status) {
         <div class="call-row call-row-live">${btn("mute", "mic", "Микрофон")}${btn("cam", "cam", "Камера")}${btn("flip", "flip", "Перевернуть")}${btn("screen", "screen", "Экран")}${btn("end2", "end", "Завершить", "red")}</div>
       </div>`;
     const q = (n) => box.querySelector(`[data-c="${n}"]`);
+    box.querySelector(".call-mini").onclick=e=>{
+      e.stopPropagation();
+      const small=box.classList.toggle("compact");
+      box.classList.remove("hide-ui");
+      e.currentTarget.textContent=small?"↗":"⌄";
+      e.currentTarget.setAttribute("aria-label",small?"Развернуть звонок":"Свернуть звонок");
+    };
     q("mute").onclick = (e) => {
       const track = call?.mic?.getAudioTracks()[0];
       if (!track) return;
       track.enabled = !track.enabled;
       e.currentTarget.classList.toggle("off", !track.enabled);
     };
-    q("cam").onclick = (e) => {
-      const track = call?.mic?.getVideoTracks()[0];
-      if (!track) return;
-      track.enabled = !track.enabled;
-      e.currentTarget.classList.toggle("off", !track.enabled);
+    q("cam").onclick = async e => {
+      const c=call,button=e.currentTarget;
+      if(!c?.mic||c.screen)return;
+      button.disabled=true;
+      try{
+        const old=c.mic.getVideoTracks()[0];
+        let video=null;
+        if(!old){
+          const fresh=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}});
+          video=fresh.getVideoTracks()[0];
+          if(call!==c){video.stop();return}
+          c.mic.addTrack(video);
+        }else{
+          old.stop();c.mic.removeTrack(old);
+        }
+        c.video=!!video;
+        button.classList.toggle("off",!video);
+        box.querySelector(".local").srcObject=video?c.mic:null;
+        show();
+        await Promise.all([...c.peers.values()].map(({pc})=>pc.getTransceivers().find(t=>t.receiver.track.kind==="video")?.sender.replaceTrack(video)));
+      }catch{if(call===c)show("Проверьте доступ к камере")}
+      finally{button.disabled=false}
     };
     q("flip").onclick = () => flipCamera().catch(() => {});
     q("screen").onclick = () => shareScreen().catch(() => {});
     q("accept").onclick = accept;
     q("end").onclick = hangup;
     q("end2").onclick = hangup;
-    box.addEventListener("click", (e) => { if (call?.video && call.joined && e.target.closest(".call-buttons") === null) box.classList.toggle("hide-ui"); });
+    box.addEventListener("click", (e) => { if (box?.classList.contains("with-video") && !box.classList.contains("compact") && call?.joined && !e.target.closest("button,.call-buttons")) box.classList.toggle("hide-ui"); });
     document.body.append(box);
   }
-  box.classList.toggle("with-video", !!call.video);
+  box.classList.toggle("with-video", !!call.video || [...call.peers.values()].some(p=>p.visible));
   box.classList.toggle("incoming", !call.joined);
   box.querySelector(".call-name").textContent = call.name;
   box.querySelector(".call-avatar b").textContent = (call.name || "?").trim().charAt(0).toUpperCase();
   if (status) box.querySelector(".call-status").textContent = status;
   const q = (n) => box.querySelector(`[data-c="${n}"]`).closest(".cb");
-  q("cam").hidden = q("flip").hidden = !(call.video && call.mic);
+  q("cam").hidden = !call.mic;
+  q("cam").querySelector("button").classList.toggle("off", !call.video);
+  q("flip").hidden = !(call.video && call.mic);
   q("screen").hidden = !(call.video && call.mic && navigator.mediaDevices?.getDisplayMedia && !/iPhone|iPad|Android/i.test(navigator.userAgent));
 }
 
@@ -113,6 +139,7 @@ function close(message) {
   if (!call) return;
   lastClosed = call.id;
   clearInterval(call.timer);
+  clearInterval(call.quality);
   clearInterval(call.syncTimer);
   clearTimeout(call.recoveryTimer);
   clearTimeout(call.timeout);
@@ -186,10 +213,10 @@ function removePeer(c, id) {
 let ice = [{ urls: "stun:stun.l.google.com:19302" }];
 const loadIce = () => apiFetch("/api/ice").then((r) => { if (r.servers?.length) ice = r.servers; }).catch(() => {});
 
-function addPeer(c, id) {
+function addPeer(c, id, answering = false) {
   removePeer(c, id);
   const pc = new RTCPeerConnection({ iceServers: ice });
-  const el = document.createElement(c.video ? "video" : "audio");
+  const el = document.createElement("video");
   el.className = "remote";
   el.autoplay = true;
   el.playsInline = true;
@@ -211,12 +238,20 @@ function addPeer(c, id) {
         box.querySelector(".call-center").append(retry);
     }
   };
+  if (!answering && !c.mic.getVideoTracks().length) pc.addTransceiver("video",{direction:"sendrecv",streams:[c.mic]});
+  const received=new MediaStream();
   pc.ontrack = (e) => {
     if (call !== c || c.peers.get(id)?.pc !== pc) return;
-    if (e.streams[0]) el.srcObject = e.streams[0];
-    else {
-      el.srcObject ||= new MediaStream();
-      el.srcObject.addTrack(e.track);
+    if(!received.getTracks().includes(e.track))received.addTrack(e.track);
+    if(el.srcObject!==received)el.srcObject=received;
+    if(e.track.kind==="video"){
+      const refresh=()=>{
+        if(call!==c||c.peers.get(id)?.pc!==pc)return;
+        c.peers.get(id).visible=!e.track.muted && e.track.readyState==="live";
+        show();
+      };
+      e.track.onmute=e.track.onunmute=e.track.onended=refresh;
+      refresh();
     }
     retry.onclick();
   };
@@ -237,6 +272,17 @@ function addPeer(c, id) {
       };
       tick();
       c.timer = setInterval(tick, 1000);
+      c.quality=setInterval(async()=>{
+        const peer=c.peers.values().next().value;
+        if(!peer)return;
+        const stats=await peer.pc.getStats().catch(()=>null);
+        stats?.forEach(r=>{
+          if(call===c&&r.type==="candidate-pair"&&r.nominated&&r.currentRoundTripTime!=null){
+            const ms=Math.round(1000*r.currentRoundTripTime);
+            box.querySelector(".call-quality").textContent=(ms<180?"Хорошая связь":ms<400?"Средняя связь":"Слабая связь")+" · "+ms+" мс";
+          }
+        });
+      },2500);
     }
     if (["failed", "disconnected"].includes(pc.connectionState)) {
       if (c.group) {
@@ -399,8 +445,10 @@ async function handleSignal(signal, myId) {
   else if (!c.mic) return;
   else if (signal.type === "offer") {
     armTimeout(c, true);
-    const pc = addPeer(c, signal.from);
+    const pc = addPeer(c, signal.from, true);
     await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp });
+    const video=pc.getTransceivers().find(t=>t.receiver.track.kind==="video");
+    if(video && !video.stopped) video.direction="sendrecv";
     const sdp = await localSdp(pc, await pc.createAnswer());
     if (call === c && c.peers.get(signal.from)?.pc === pc)
       await api("signal", c, { kind: "answer", to: signal.from, sdp });

@@ -368,3 +368,61 @@ body.reduce-motion *, body.reduce-motion *::before { animation: none !important;
   *, *::before, *::after { animation:none !important; transition:none !important; }
 }
 body.reduce-motion * { transition:none !important; }
+
+/* Mobile quick actions */
+.mur-tools,.mur-storage,.mur-gallery,#recent-photos{display:flex;gap:8px;flex-wrap:wrap}
+.mur-tools,.mur-storage{padding:10px 0}
+.mur-storage{flex-direction:column}
+.mur-tools button,.mur-storage button,.history-entry,.more-body select,.mur-storage select,.undo-send{
+ padding:10px 12px;border:0;border-radius:12px;background:var(--bg-input);color:var(--text-primary);font:inherit
+}
+.mur-tools button,.mur-storage button,.undo-send{color:var(--accent);font-weight:600}
+.more-body .history-entry{white-space:pre-line;text-align:left;background:var(--bg-input);line-height:1.55}
+.more-body label,.mur-storage label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mur-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;width:min(64vw,300px);border-radius:12px;overflow:hidden}
+.mur-gallery img{width:100%;aspect-ratio:1;object-fit:cover;cursor:pointer}
+.mur-gallery img:only-child{grid-column:span 2;aspect-ratio:auto;max-height:34vh;object-fit:contain}
+.mur-gallery img:last-child:nth-child(odd):not(:only-child){grid-column:span 2;aspect-ratio:2}
+#recent-photos{overflow:auto;flex-wrap:nowrap}
+#recent-photos button{flex:0 0 64px;padding:0}
+#recent-photos img{width:64px;height:64px;border-radius:12px;object-fit:cover}
+#geo-btn svg{background:#269d70}
+#network-status{position:fixed;top:calc(env(safe-area-inset-top) + 60px);left:50%;transform:translateX(-50%);z-index:9900;padding:5px 12px;border-radius:16px;background:var(--bg-context);color:var(--accent);box-shadow:0 2px 9px #0002;font-size:13px;pointer-events:none;white-space:nowrap}
+.undo-send{display:block;margin:4px auto;min-height:44px}
+#context-menu{max-height:calc(var(--visible-height,100vh) - 24px);max-width:calc(100vw - 20px);overflow:auto;border-radius:18px;background:var(--bg-context);background:color-mix(in srgb,var(--bg-context) 92%,transparent);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.context-quick-reacts{overflow-x:auto}
+.msg-bubble,.chat-item{-webkit-touch-callout:none}
+.msg-bubble{touch-action:manipulation}
+.chat-item{transition:transform .16s ease}
+.purr{display:block;width:72px;margin:6px auto;border-radius:26%;animation:purr .42s ease-in-out 3 alternate}
+@keyframes purr{from{transform:rotate(-8deg)}to{transform:rotate(8deg) scale(1.09)}}
+#chat-stage[data-tint=sea]{--bubble-out:#17568c;--bubble-out-text:white;--meta-out:#d2edff}
+#chat-stage[data-tint=mint]{--bubble-out:#176253;--bubble-out-text:white;--meta-out:#c6ffed}
+#chat-stage[data-tint=plum]{--bubble-out:#63429a;--bubble-out-text:white;--meta-out:#eedcff}
+#chat-stage[data-wallpaper=aurora]{background:linear-gradient(145deg,#305970,#41687a 50%,#144e50)}
+#chat-stage[data-wallpaper=stars]{background:radial-gradient(circle,#ffffff34 1px,transparent 1.6px) 0 0/24px 24px,#162342}
+#chat-stage[data-wallpaper=paws]{background:var(--doodle) 0 0/155px auto,#517487}
+#chat-stage[data-tint]:not([data-tint=""]) .outgoing .msg-text a{color:white}
+.voice-record-bar{min-width:0;gap:6px;padding:8px}
+#voice-live-bars{min-width:0;overflow:hidden;flex:1}
+#send-or-mic-btn{touch-action:none}
+.call-mini,.call-quality{position:absolute;z-index:6;top:max(10px,env(safe-area-inset-top));color:white}
+.call-mini{left:max(12px,env(safe-area-inset-left));width:44px;height:44px;border-radius:50%;font-size:24px;background:#102840a6}
+.call-quality{right:15px;line-height:42px;text-shadow:0 1px 3px #000}
+.call-screen.compact{inset:max(64px,env(safe-area-inset-top)) 10px auto auto;width:182px;height:132px;border-radius:20px;box-shadow:0 3px 20px #0004;padding:0}
+.call-screen.compact .call-quality,.call-screen.compact .call-avatar,.call-screen.compact .call-buttons,.call-screen.compact video.local{display:none}
+.call-screen.compact .call-center{position:absolute;top:auto;bottom:8px;left:8px;right:8px;margin:0;text-shadow:0 1px 4px #000}
+.call-screen.compact .call-center .call-name{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.call-screen.compact .call-status{font-size:12px;color:white}
+.call-screen.compact .call-mini{top:6px;left:6px}
+.call-screen.incoming .call-mini{display:none}
+.call-screen.compact.with-video .call-center{display:none}
+.call-screen.compact .call-grid video.remote{object-fit:cover}
+.call-screen .call-row-live{gap:10px}
+.call-screen .call-buttons{justify-content:center}
+.call-screen .call-row-live .cb{flex:1;min-width:52px}
+.call-screen .call-row-live .cb span{font-size:11px}
+@media(prefers-reduced-motion:reduce){.purr{animation:none}}
+
+
+.mur-tools{padding-inline:12px}.mur-tools button{font-size:14px}.call-screen .call-row-live{width:100%}

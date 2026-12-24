@@ -1579,6 +1579,24 @@ def leave_or_delete_chat(user, chat_id: str):
             conn.close()
 
 
+@app.get("/api/call-history")
+@require_auth
+def call_history(user):
+    with _db_lock:
+        conn = get_db()
+        try:
+            rows = conn.execute("""
+                SELECT m.chat_id,m.content,m.created_at FROM messages m
+                JOIN chat_members c ON c.chat_id=m.chat_id
+                WHERE c.user_id=? AND m.is_deleted=0 AND ulower(m.content) LIKE '📞 %звонок%'
+                AND m.id NOT IN (SELECT message_id FROM hidden WHERE user_id=?)
+                ORDER BY m.created_at DESC LIMIT 100
+            """,(user["id"],user["id"])).fetchall()
+            return jsonify(calls=[dict(r) for r in rows])
+        finally:
+            conn.close()
+
+
 @app.route("/api/chats/<chat_id>/messages", methods=["GET", "POST"])
 @require_auth
 def chat_messages(user, chat_id: str):
@@ -1596,7 +1614,15 @@ def chat_messages(user, chat_id: str):
 
             if request.method == "GET":
                 search_q = (request.args.get("q") or "").strip().lower()
-                if search_q:
+                before = request.args.get("before")
+                if before:
+                    rows = conn.execute("""
+                        SELECT * FROM messages WHERE chat_id=? AND is_deleted=0
+                        AND id NOT IN (SELECT message_id FROM hidden WHERE user_id=?)
+                        AND (created_at,id)<(SELECT created_at,id FROM messages WHERE id=? AND chat_id=?)
+                        ORDER BY created_at DESC,id DESC LIMIT 60
+                    """,(chat_id,user["id"],before,chat_id)).fetchall()[::-1]
+                elif search_q:
                     rows = conn.execute(
                         """
                         SELECT * FROM messages
@@ -1611,8 +1637,8 @@ def chat_messages(user, chat_id: str):
                         SELECT * FROM (
                             SELECT * FROM messages
                             WHERE chat_id = ? AND is_deleted = 0 AND id NOT IN (SELECT message_id FROM hidden WHERE user_id = ?)
-                            ORDER BY created_at DESC LIMIT 300
-                        ) ORDER BY created_at ASC
+                            ORDER BY created_at DESC,id DESC LIMIT 300
+                        ) ORDER BY created_at ASC,id ASC
                         """,
                         (chat_id, user["id"]),
                     ).fetchall()
@@ -1651,6 +1677,11 @@ def chat_messages(user, chat_id: str):
             if msg_type == "sticker" and not sticker_id:
                 return jsonify({"error": "Не указан стикер"}), 400
 
+            if content == "🐾 Вам помурчали!" and conn.execute(
+                """SELECT 1 FROM messages WHERE sender_id=? AND chat_id=? AND content=?
+                   AND julianday(created_at)>julianday('now','-60 seconds') LIMIT 1""",
+                (user["id"],chat_id,content)).fetchone():
+                return jsonify({"error":"Можно мурчать раз в минуту"}),429
             client_key = (user["id"], chat_id, str(data.get("client_id") or "")[:64])
             if client_key[2] and client_key in _sent:
                 old = conn.execute("SELECT * FROM messages WHERE id = ?", (_sent[client_key],)).fetchone()

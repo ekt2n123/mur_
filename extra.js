@@ -53,7 +53,7 @@ function swipes(reply) {
     const dy = e.changedTouches[0].clientY - start.y;
     if (start.row) start.row.style.transform = "";
     if (Math.abs(dx) > Math.abs(dy) * 1.5) {
-      if (start.x < 35 && dx > 80) $("app-shell").classList.remove("mobile-chat-open");
+      if (start.x < 35 && dx > 80 && innerWidth<=760) $("mobile-back-btn").click();
       else if (dx < -60 && start.row) reply(start.row.dataset.msgId);
     }
     start = null;
