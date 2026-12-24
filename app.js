@@ -318,6 +318,29 @@ function connectStream() {
   state.stream.connect();
 }
 
+// Safari moves the visual viewport when the keyboard opens.
+if (window.visualViewport) {
+  const viewport = window.visualViewport;
+  const root = document.documentElement;
+  let frame;
+  function fitChat() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (viewport.scale !== 1) return;
+      const list = document.getElementById("messages-scroll");
+      const atEnd = list && list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+      root.style.setProperty("--visible-height", viewport.height + "px");
+      root.style.setProperty("--visible-top", viewport.offsetTop + "px");
+      root.classList.toggle("keyboard-up", innerHeight - viewport.height > 100);
+      if (atEnd) list.scrollTop = list.scrollHeight;
+    });
+  }
+  viewport.addEventListener("resize", fitChat);
+  viewport.addEventListener("scroll", fitChat);
+  addEventListener("pageshow", fitChat);
+  fitChat();
+}
+
 // ---------------- REALTIME SSE ---------------- #
 // после обрыва связи или возвращения в приложение догоняем пропущенное
 async function resync() {

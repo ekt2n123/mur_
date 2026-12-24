@@ -253,3 +253,31 @@ body.reduce-motion *, body.reduce-motion *::before { animation: none !important;
 .call-screen.with-video { justify-content: flex-end; }
 .call-screen.with-video video.local { top: max(54px, env(safe-area-inset-top)); }
 .call-screen.hide-ui .call-buttons, .call-screen.hide-ui .call-center { opacity: 0; pointer-events: none; transition: opacity .25s; }
+
+.call-center .call-play {
+  padding: 12px 20px;
+  color: #142438;
+  background: white;
+  border-radius: 24px;
+  pointer-events: auto;
+}
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .app-shell {
+    top: var(--visible-top, 0px);
+    bottom: auto;
+    height: var(--visible-height, 100dvh);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      var(--bottom-gap, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  }
+  @media (max-width: 760px) {
+    .app-shell .chat-stage { position: absolute; inset: env(safe-area-inset-top) env(safe-area-inset-right) var(--bottom-gap, env(safe-area-inset-bottom)) env(safe-area-inset-left); width: auto; height: auto; }
+  }
+  .keyboard-up { --bottom-gap: 0px; }
+  .messages-scroll { min-height: 0; overscroll-behavior-y: contain; }
+  input, textarea, select { font-size: 16px; }
+}
+@media (max-height: 500px) {
+  .call-screen { padding-block: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom)); }
+  .call-screen .call-center { margin-top: 0; }
+  .call-screen .call-avatar { display: none; }
+}

@@ -1,5 +1,5 @@
 // Звонки (WebRTC): каждый соединяется с каждым напрямую, до 4 человек
-import { apiFetch } from "./api.js";
+import { apiFetch, getToken } from "./api.js";
 
 let call = null; // { id, chatId, name, group, video, mic, screen, peers: Map, joined }
 let box = null;
@@ -134,7 +134,7 @@ addEventListener("pagehide", () => {
   if (!call?.joined) return;
   fetch("/api/calls", {
     method: "POST", keepalive: true,
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("mur_token")}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
     body: JSON.stringify({ action: "leave", chat_id: call.chatId, call_id: call.id }),
   });
 });
@@ -171,6 +171,7 @@ function removePeer(c, id) {
   const peer = c.peers.get(id);
   if (!peer) return;
   peer.pc.close();
+  peer.retry?.remove();
   peer.el.remove();
   c.peers.delete(id);
 }
@@ -181,7 +182,7 @@ const loadIce = () => apiFetch("/api/ice").then((r) => { if (r.servers?.length) 
 function addPeer(c, id) {
   removePeer(c, id);
   const pc = new RTCPeerConnection({ iceServers: ice });
-  const el = document.createElement("video");
+  const el = document.createElement(c.video ? "video" : "audio");
   el.className = "remote";
   el.autoplay = true;
   el.playsInline = true;
@@ -189,12 +190,31 @@ function addPeer(c, id) {
   c.peers.set(id, { pc, el });
   const screen = c.screen?.getVideoTracks()[0];
   c.mic.getTracks().forEach((t) => pc.addTrack(t.kind === "video" && screen ? screen : t, c.mic));
+  const retry = document.createElement("button");
+  c.peers.get(id).retry = retry;
+  retry.className = "call-play";
+  retry.textContent = "Включить звук";
+  el.onplaying = () => retry.remove();
+  retry.onclick = async () => {
+    try {
+      await el.play();
+      retry.remove();
+    } catch {
+      if (call === c && c.peers.get(id)?.pc === pc && el.paused)
+        box.querySelector(".call-center").append(retry);
+    }
+  };
   pc.ontrack = (e) => {
-    el.srcObject = e.streams[0];
-    el.play().catch(() => {});
+    if (call !== c || c.peers.get(id)?.pc !== pc) return;
+    if (e.streams[0]) el.srcObject = e.streams[0];
+    else {
+      el.srcObject ||= new MediaStream();
+      el.srcObject.addTrack(e.track);
+    }
+    retry.onclick();
   };
   pc.onconnectionstatechange = () => {
-    if (call !== c) return;
+    if (call !== c || c.peers.get(id)?.pc !== pc) return;
     if (pc.connectionState === "connected" && !c.timer) {
       clearTimeout(c.timeout);
       let sec = 0;
@@ -217,9 +237,19 @@ async function localSdp(pc, description) {
   await new Promise((done) => {
     if (pc.iceGatheringState === "complete") return done();
     pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && done();
-    setTimeout(done, 2500);
+    setTimeout(done, 8000);
   });
   return pc.localDescription.sdp;
+}
+
+function armTimeout(c, connecting) {
+  clearTimeout(c.timeout);
+  if (c.timer) return;
+  c.timeout = setTimeout(() => {
+    if (call !== c || c.timer) return;
+    api("leave", c).catch(() => {});
+    close(connecting ? "Не удалось установить соединение" : "Не ответили");
+  }, connecting ? 35000 : 45000);
 }
 
 async function join(c) {
@@ -228,13 +258,15 @@ async function join(c) {
   keepAwake(true);
   show("Соединение…");
   try {
-    await Promise.all([media(c), loadIce()]);
+    await Promise.all([media(c), Promise.race([
+      loadIce(), new Promise(resolve => setTimeout(resolve, 4000))
+    ])]);
     if (call !== c) return;
     const room = await api("join", c);
     c.id = room.call_id;
     if (call !== c) return void api("leave", c).catch(() => {});
     show(room.peers.length ? "Соединение…" : "Вызываем…");
-    if (!room.peers.length) c.timeout = setTimeout(() => { api("leave", c).catch(() => {}); close("Не ответили"); }, 45000);
+    armTimeout(c, room.peers.length > 0);
     for (const peer of room.peers) {
       const pc = addPeer(c, peer.id);
       const sdp = await localSdp(pc, await pc.createOffer());
@@ -252,7 +284,6 @@ export async function startCall(chat, video = false) {
   if (call || !chat) return;
   if (!["direct", "group"].includes(chat.type)) throw new Error("Звонить можно в личном чате или группе");
   call = { chatId: chat.id, name: chat.title, group: chat.type === "group", video, peers: new Map() };
-  loadIce();
   await join(call);
 }
 
@@ -262,6 +293,18 @@ function accept() {
 }
 
 export async function onCallSignal(signal, myId) {
+  const current = call;
+  try {
+    await handleSignal(signal, myId);
+  } catch (error) {
+    if (!current || call !== current || current.id !== signal.call_id) return;
+    if (current.group && current.timer) return removePeer(current, signal.from);
+    api("leave", current).catch(() => {});
+    close(error.message || "Ошибка соединения");
+  }
+}
+
+async function handleSignal(signal, myId) {
   if (signal.type === "ring") {
     if (signal.from === myId || call) return;
     call = { id: signal.call_id, chatId: signal.chat_id, name: signal.name, group: signal.group, video: signal.video, peers: new Map(), joined: false };
@@ -278,10 +321,12 @@ export async function onCallSignal(signal, myId) {
   else if (signal.type === "left") removePeer(c, signal.from);
   else if (!c.mic) return;
   else if (signal.type === "offer") {
-    clearTimeout(c.timeout);
+    armTimeout(c, true);
     const pc = addPeer(c, signal.from);
     await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp });
-    await api("signal", c, { kind: "answer", to: signal.from, sdp: await localSdp(pc, await pc.createAnswer()) });
+    const sdp = await localSdp(pc, await pc.createAnswer());
+    if (call === c && c.peers.get(signal.from)?.pc === pc)
+      await api("signal", c, { kind: "answer", to: signal.from, sdp });
   } else if (signal.type === "answer") {
     const pc = c.peers.get(signal.from)?.pc;
     if (pc?.signalingState === "have-local-offer") await pc.setRemoteDescription({ type: "answer", sdp: signal.sdp });

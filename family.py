@@ -129,6 +129,8 @@ def setup(g: dict) -> None:
                     return jsonify({"error": "Боту позвонить нельзя"}), 400
             with _lock:
                 room = room_of(chat_id)
+                if data.get("call_id") and (not room or room["id"] != data["call_id"]):
+                    return jsonify({"error": "Звонок уже завершён"}), 409
                 new = room is None
                 if new:
                     title = user["display_name"] if chat["type"] == "direct" else chat["title"]
@@ -154,6 +156,8 @@ def setup(g: dict) -> None:
 
         room = room_of(chat_id)
         if not room or room["id"] != data.get("call_id"):
+            if action == "signal":
+                return jsonify({"error": "Звонок уже завершён"}), 409
             return jsonify({"ok": True})
         base = {"call_id": room["id"], "chat_id": chat_id, "from": uid, "name": user["display_name"]}
         if action == "signal":
