@@ -7,12 +7,12 @@ self.addEventListener("push", (event) => {
     if (data.call) {
       return self.registration.showNotification(data.title, {
         body: data.body, tag: data.tag, renotify: true, requireInteraction: true, vibrate: [400, 200, 400, 200, 400],
-        icon: "/static/icon-192.png", data: { call: true, reply: data.reply, call_id: data.call_id },
+        icon: "/static/icon-192.png?cat=1", data: { call: true, reply: data.reply, call_id: data.call_id },
         actions: [{ action: "answer", title: "Ответить" }, { action: "decline", title: "Отклонить" }],
       });
     }
     await self.registration.showNotification(data.title || "Мур", {
-      body: data.body, tag: data.tag, renotify: true, icon: "/static/icon-192.png", data: { reply: data.reply },
+      body: data.body, tag: data.tag, renotify: true, icon: "/static/icon-192.png?cat=1", data: { reply: data.reply },
       actions: data.reply ? [{ action: "reply", type: "text", title: "Ответить", placeholder: "Сообщение" }] : [],
     });
   })());
